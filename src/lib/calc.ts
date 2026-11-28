@@ -7,6 +7,12 @@ export const KG_PER_LB = 0.45359237
 export const toDisplayW = (kg: number, unit: Unit): number => (unit === 'lb' ? kg / KG_PER_LB : kg)
 export const fromDisplayW = (v: number, unit: Unit): number => (unit === 'lb' ? v * KG_PER_LB : v)
 
+export function weightGoalProgress(current: number, start: number, target?: number): number | null {
+  if (target == null || target === start) return null
+  const percent = Math.round((current - start) / (target - start) * 100)
+  return Math.min(100, Math.max(0, percent))
+}
+
 export type Sex = Profile['sex']
 export type Goal = Profile['goal']
 

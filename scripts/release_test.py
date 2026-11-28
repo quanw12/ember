@@ -94,6 +94,16 @@ def run(engine, name):
         if width in [390, 1440]:
             page.screenshot(path=str(OUT / f'{name}-today-{width}.png'), full_page=True)
     page.set_viewport_size({'width': 390, 'height': 844})
+    gym_action = page.get_by_role('button', name='BẮT ĐẦU TẬP', exact=True)
+    expect(gym_action).to_be_visible()
+    assert gym_action.bounding_box()['y'] < page.locator('.week-overview').bounding_box()['y']
+    for weight, progress in [('68', 0), ('73', 60), ('77', 100), ('70', 0)]:
+        nav(page, 'Tiến trình')
+        page.fill('#pw', weight)
+        page.get_by_role('button', name='Lưu', exact=True).click()
+        nav(page, 'Hôm nay')
+        expect(page.get_by_role('img', name=f'Tiến độ {progress}%', exact=True)).to_be_visible()
+    print(f'PASS {name}: gym action before weekly overview and directional weight progress')
     page.fill('#sleep', '-1')
     page.get_by_role('button', name='Lưu nhật ký hôm nay').click()
     expect(page.get_by_role('status').filter(has_text='Kiểm tra lại')).to_be_visible()

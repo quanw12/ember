@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, movingAvg, getActiveSlot } from '../db'
-import { macroPlan, GOAL_OPTIONS, toDisplayW, cycleInfo, PHASE_LABEL, type Unit } from '../lib/calc'
+import { macroPlan, GOAL_OPTIONS, toDisplayW, cycleInfo, PHASE_LABEL, weightGoalProgress, type Unit } from '../lib/calc'
 import { streakOf, workoutDates, isWeekend, weekKey, plannedThisWeek, localIso, weekStart } from '../lib/gym'
 import { FlameIcon } from '../components/icons'
 import TargetPhoto from '../components/TargetPhoto'
@@ -64,15 +64,7 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
   const start = profile.weightKg
   const target = profile.targetWeightKg
 
-  let pct: number | null = null
-  if (target && target !== start) {
-    if ((target < start && current > target) || (target > start && current < target)) {
-      pct = Math.round((Math.abs(current - start) / Math.abs(target - start)) * 100)
-      pct = Math.min(100, Math.max(0, pct))
-    } else {
-      pct = 100
-    }
-  }
+  const pct = weightGoalProgress(current, start, target)
 
   // Streak/lửa: ngày có buổi tập hoàn thành, buổi chạy, HOẶC check-in thắp lửa (không cần ảnh)
   const litDates = workoutDates(sessions, runs, checkins)
@@ -171,6 +163,8 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
         )}
       </div>
 
+      <TodayPlanCard {...gymSessions} onGoPlans={onGoGym} />
+
       <div className="week-overview" aria-label="Tổng quan tuần này">
         <div><span className="metric-value">{weekSessions + weekRuns.length}<small> buổi</small></span><span>Tuần này</span></div>
         <div><span className="metric-value">{weekKm.toFixed(1)}<small> km</small></span><span>Đã chạy</span></div>
@@ -211,7 +205,6 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
         </div>
       )}
 
-      <TodayPlanCard {...gymSessions} onGoPlans={onGoGym} />
       <BodyStudio atlas={atlas} onOpenExercise={onOpenExercise} />
 
       {profile.sex === 'female' && cycleQ && (() => {
