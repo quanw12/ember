@@ -27,10 +27,10 @@ export async function tickReminder(): Promise<void> {
   // "Im khi đã có lửa hôm nay": buổi gym hoàn thành, buổi chạy, hay chỉ check-in thắp lửa
   const [sessionsToday, runsToday, checkinsToday] = await Promise.all([
     db.sessions.where('date').equals(today).toArray(),
-    db.runs.where('date').equals(today).toArray(),
+    db.runs.where('date').equals(today).count(),
     db.checkins.where('date').equals(today).toArray()
   ])
-  if (workoutDates(sessionsToday, runsToday, checkinsToday).has(today)) return
+  if (runsToday || workoutDates(sessionsToday, undefined, checkinsToday).has(today)) return
 
   const activeRow = await db.settings.get('activeRoutineId')
   const routine = activeRow ? await db.routines.get(activeRow.value as number) : undefined

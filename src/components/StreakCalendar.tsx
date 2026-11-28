@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, todayStr } from '../db'
 import { streakOf, workoutDates } from '../lib/gym'
+import { runDates } from '../lib/runHistory'
 import { FlameIcon } from './icons'
 
 const DOW = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
@@ -119,9 +120,9 @@ function downloadPng(canvas: HTMLCanvasElement, name: string): void {
 
 export default function StreakCalendar() {
   const sessions = useLiveQuery(() => db.sessions.toArray())
-  const runs = useLiveQuery(() => db.runs.toArray())
+  const runDays = useLiveQuery(() => runDates(db))
   const checkins = useLiveQuery(() => db.checkins.toArray())
-  const workedOut = useMemo(() => workoutDates(sessions, runs, checkins), [sessions, runs, checkins])
+  const workedOut = useMemo(() => workoutDates(sessions, runDays, checkins), [sessions, runDays, checkins])
   const today = todayStr()
   const [offset, setOffset] = useState(0)
   const now = new Date()

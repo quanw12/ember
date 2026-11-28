@@ -106,6 +106,8 @@ export interface Run {
   durationSec: number
 }
 
+export const RUN_SUMMARY_INDEX = '[date+startedAt+distanceKm+durationSec]'
+
 /** Một ngày trong tuần của kế hoạch. weekday: 1=T2 … 7=CN. */
 export interface RoutineDay {
   weekday: number
@@ -191,6 +193,8 @@ export class EmberDB extends Dexie {
     this.version(7).stores({
       checkins: '++id, date'
     })
+    // Cover the summary fields so statistics and history can read index keys without GPS points.
+    this.version(8).stores({ runs: `++id, date, ${RUN_SUMMARY_INDEX}` })
   }
 }
 

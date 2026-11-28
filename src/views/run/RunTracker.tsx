@@ -4,7 +4,8 @@ import L from 'leaflet'
 import { getDatabase } from '../../db'
 import { localIso } from '../../lib/gym'
 import { RUN_DRAFT_KEY, type RunDraft } from '../../lib/runDraft'
-import { haversineKm, fmtPace, fmtClock, routeSegments } from '../../lib/geo'
+import { haversineKm, fmtPace, fmtClock } from '../../lib/geo'
+import { liveRoute } from './liveRoute'
 
 type Status = 'running' | 'paused'
 
@@ -23,7 +24,8 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
 
   const mapDivRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
-  const polyRef = useRef<L.Polyline | null>(null)
+  const drawRoute = useRef<ReturnType<typeof liveRoute> | null>(null)
+  const drawFrame = useRef<number | null>(null)
   const meRef = useRef<L.CircleMarker | null>(null)
   const watchIdRef = useRef<number | null>(null)
   const wakeLockRef = useRef<WakeLockSentinel | null>(null)
@@ -41,6 +43,7 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
   const startedAtRef = useRef<Date>(initialDraft?.startedAt ?? new Date())
   const finishedRef = useRef(false)
   const draftWrites = useRef<Promise<unknown>>(Promise.resolve())
+  const lastCheckpoint = useRef(initialDraft ? { points: initialDraft.points.length, elapsed: initialDraft.elapsedSec } : null)
 
   const updateElapsed = () => {
     if (statusRef.current === 'running') elapsedRef.current = elapsedBaseRef.current + Math.max(0, Math.floor((Date.now() - activeSinceRef.current) / 1000))
@@ -49,9 +52,35 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
   const checkpoint = () => {
     if (finishedRef.current) return
     updateElapsed()
+    const next = { points: pointsRef.current.length, elapsed: elapsedRef.current }
+    if (lastCheckpoint.current?.points === next.points && lastCheckpoint.current.elapsed === next.elapsed) return
+    lastCheckpoint.current = next
     const draft: RunDraft = { startedAt: startedAtRef.current, points: pointsRef.current.slice(), segmentStarts: segmentsRef.current.slice(), elapsedAtPoints: elapsedPointsRef.current.slice(), distanceKm: distRef.current, elapsedSec: elapsedRef.current }
     draftWrites.current = draftWrites.current.then(() => source.settings.put({ key: RUN_DRAFT_KEY, value: draft }))
-      .catch(() => setGpsError('Chưa lưu được bản nháp. Giữ app mở, kiểm tra dung lượng thiết bị và thử lưu lại.'))
+      .catch(() => {
+        if (lastCheckpoint.current === next) lastCheckpoint.current = null
+        setGpsError('Chưa lưu được bản nháp. Giữ app mở, kiểm tra dung lượng thiết bị và thử lưu lại.')
+      })
+  }
+
+  const drawPosition = () => {
+    if (drawFrame.current != null) return
+    drawFrame.current = requestAnimationFrame(() => {
+      drawFrame.current = null
+      const map = mapRef.current
+      const point = pointsRef.current.at(-1)
+      if (!map || !point) return
+      drawRoute.current?.(pointsRef.current, segmentsRef.current)
+      const position: L.LatLngTuple = [point[0], point[1]]
+      if (!meRef.current) {
+        meRef.current = L.circleMarker(position, { radius: 6, color: '#FFF6F5', weight: 2, fillColor: '#3DD68C', fillOpacity: 1 }).addTo(map)
+        map.setView(position, 16)
+      } else {
+        meRef.current.setLatLng(position)
+        const size = map.getSize()
+        if (size.x && size.y && !map.getBounds().pad(-0.2).contains(position)) map.panTo(position, { animate: false })
+      }
+    })
   }
 
   useEffect(() => {
@@ -63,15 +92,16 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
     }).addTo(map)
     map.setView([16.0, 107.0], 4.4)
     mapRef.current = map
-    if (pointsRef.current.length) {
-      const latlngs = pointsRef.current.map(p => [p[0], p[1]] as [number, number])
-      polyRef.current = L.polyline(routeSegments(pointsRef.current, segmentsRef.current), { color: '#E94E35', weight: 4 }).addTo(map)
-      map.setView(latlngs[latlngs.length - 1], 16)
-    }
+    drawRoute.current = liveRoute(map)
+    if (pointsRef.current.length) drawPosition()
     const resize = new ResizeObserver(() => map.invalidateSize())
     resize.observe(mapDivRef.current)
     return () => {
       resize.disconnect()
+      if (drawFrame.current != null) cancelAnimationFrame(drawFrame.current)
+      drawFrame.current = null
+      drawRoute.current = null
+      meRef.current = null
       map.remove()
       mapRef.current = null
     }
@@ -116,7 +146,8 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
     const t = pos.timestamp
     const pt: [number, number, number] = [pos.coords.latitude, pos.coords.longitude, t]
     const prev = lastPtRef.current
-    if (prev && (t <= prev[2] || haversineKm(prev[0], prev[1], pt[0], pt[1]) * 1000 / ((t - prev[2]) / 1000) > 12)) return
+    const stepKm = prev ? haversineKm(prev[0], prev[1], pt[0], pt[1]) : 0
+    if (prev && (t <= prev[2] || stepKm * 1000 / ((t - prev[2]) / 1000) > 12)) return
     lastPtRef.current = pt
     setGpsError(null)
     setFixCount(c => c + 1)
@@ -124,28 +155,9 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
     updateElapsed()
     elapsedPointsRef.current.push(elapsedRef.current)
     pointsRef.current.push(pt)
-    if (prev && statusRef.current === 'running') {
-      const dKm = haversineKm(prev[0], prev[1], pt[0], pt[1])
-      distRef.current += dKm
-      setDistanceKm(distRef.current)
-      const latlngs = routeSegments(pointsRef.current, segmentsRef.current)
-      const map = mapRef.current
-      if (map) {
-        if (!polyRef.current) {
-          polyRef.current = L.polyline(latlngs, { color: '#E8232A', weight: 4, lineCap: 'round' }).addTo(map)
-        } else {
-          polyRef.current.setLatLngs(latlngs)
-        }
-        if (!meRef.current) {
-          meRef.current = L.circleMarker([pt[0], pt[1]], { radius: 6, color: '#FFF6F5', weight: 2, fillColor: '#3DD68C', fillOpacity: 1 }).addTo(map)
-        } else {
-          meRef.current.setLatLng([pt[0], pt[1]])
-        }
-        map.panTo([pt[0], pt[1]])
-      }
-    } else if (!prev && mapRef.current) {
-      mapRef.current.setView([pt[0], pt[1]], 16)
-    }
+    distRef.current += stepKm
+    setDistanceKm(distRef.current)
+    drawPosition()
   }
 
   const startWatch = () => {

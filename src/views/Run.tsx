@@ -1,28 +1,26 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Run } from '../db'
+import { db } from '../db'
 import { fmtPace, fmtClock } from '../lib/geo'
 import { weekStart } from '../lib/gym'
 import { C25K, C25K_TOTAL } from '../data/c25k'
 import RunTracker from './run/RunTracker'
 import RunDetail from './run/RunDetail'
 import { isRunDraft, RUN_DRAFT_KEY, type RunDraft } from '../lib/runDraft'
+import { runHistory } from '../lib/runHistory'
 
 type RunView = { kind: 'home' } | { kind: 'track'; draft?: RunDraft } | { kind: 'detail'; id: number }
 
 export default function Run({ onTrackingChange }: { onTrackingChange: (active: boolean) => void }) {
   const [view, setView] = useState<RunView>({ kind: 'home' })
-  const draftRow = useLiveQuery(async () => (await db.settings.get(RUN_DRAFT_KEY)) ?? null)
+  const isHome = view.kind === 'home'
+  const draftRow = useLiveQuery(async () => isHome ? (await db.settings.get(RUN_DRAFT_KEY)) ?? null : null, [isHome])
   const draft = isRunDraft(draftRow?.value) ? draftRow.value : undefined
   useEffect(() => {
     onTrackingChange(view.kind === 'track')
     return () => onTrackingChange(false)
   }, [view.kind, onTrackingChange])
-  // runs chỉ index 'date' — 'startedAt' không phải index, orderBy trên đó làm sập tab (NoSuchIndexError)
-  const runs = useLiveQuery(async () => {
-    const rs = await db.runs.toArray()
-    return rs.sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
-  })
+  const runs = useLiveQuery(() => isHome ? runHistory(db) : [], [isHome])
   const c25kRow = useLiveQuery(() => db.settings.get('c25kDone'))
   const c25kDone = (c25kRow?.value as number | undefined) ?? 0
 
@@ -41,7 +39,7 @@ export default function Run({ onTrackingChange }: { onTrackingChange: (active: b
     return <RunDetail id={view.id} onBack={() => setView({ kind: 'home' })} />
   }
 
-  const list: Run[] = runs ?? []
+  const list = runs ?? []
   const ws = weekStart(new Date())
   const thisWeek = list.filter(r => r.startedAt >= ws)
   const weekKm = thisWeek.reduce((a, r) => a + r.distanceKm, 0)
@@ -95,7 +93,7 @@ export default function Run({ onTrackingChange }: { onTrackingChange: (active: b
         {list.length === 0 && <div className="meta" style={{ marginTop: 6 }}>Chưa có buổi nào — buổi đầu tiên sẽ hiện ở đây cùng bản đồ lộ trình.</div>}
         {list.map(r => (
           <button key={r.id} type="button" className="kv" style={{ width: '100%', background: 'none', border: 'none', borderBottom: '1px solid var(--line)', cursor: 'pointer', textAlign: 'left' }}
-            onClick={() => setView({ kind: 'detail', id: r.id! })}>
+            onClick={() => setView({ kind: 'detail', id: r.id })}>
             <b>
               {r.startedAt.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}
               <span style={{ display: 'block', fontWeight: 400, color: 'var(--text-2)', fontSize: 12 }}>
