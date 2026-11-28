@@ -8,6 +8,7 @@ import TargetPhoto from '../components/TargetPhoto'
 import TodayPlanCard from '../components/TodayPlanCard'
 import BodyStudio from '../components/BodyStudio'
 import { useToday } from '../lib/useToday'
+import type { GymSessionActions } from '../lib/gymSession'
 
 function greeting(name?: string): string {
   const h = new Date().getHours()
@@ -17,9 +18,9 @@ function greeting(name?: string): string {
 
 const DAYS = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy']
 
-export default function Today({ onGoGym, onQuickStart, onOpenPlanner, atlas, onOpenExercise }: {
+export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOpenExercise }: {
   onGoGym: () => void
-  onQuickStart: (slugs: string[], name: string) => void
+  gymSessions: GymSessionActions
   onOpenPlanner: () => void
   atlas: { id: string; token: number } | null
   onOpenExercise: (slug: string) => void
@@ -210,7 +211,7 @@ export default function Today({ onGoGym, onQuickStart, onOpenPlanner, atlas, onO
         </div>
       )}
 
-      <TodayPlanCard onStart={onQuickStart} onGoPlans={onGoGym} />
+      <TodayPlanCard {...gymSessions} onGoPlans={onGoGym} />
       <BodyStudio atlas={atlas} onOpenExercise={onOpenExercise} />
 
       {profile.sex === 'female' && cycleQ && (() => {

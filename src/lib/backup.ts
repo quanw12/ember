@@ -90,6 +90,11 @@ function validateRow(table: string, row: Row): void {
   if (table === 'exercises') for (const key of ['steps', 'images']) if (row[key] != null) assert(strings(row[key]))
   if (table === 'sessions') assert(typeof row.name === 'string' && (row.slugs == null || strings(row.slugs)))
   if (table === 'sets') assert(typeof row.exerciseSlug === 'string' && finite(row.sessionId) && finite(row.idx) && finite(row.kg) && finite(row.reps) && typeof row.done === 'boolean')
+  if (table === 'sets' && row.input != null) {
+    const input = row.input
+    assert(record(input) && typeof input.kg === 'string' && typeof input.reps === 'string' && typeof input.rpe === 'string'
+      && ['', 'drop', 'superset', 'restpause', 'amrap', 'warmup'].some(value => value === input.technique))
+  }
   if (table === 'photos') assert(storedImage(row.blob))
   if (table === 'cycleLogs') assert(row.kind === 'start')
   if (table === 'runs') assert(finite(row.distanceKm) && finite(row.durationSec) && Array.isArray(row.points) && row.points.every(p => Array.isArray(p) && p.length === 3 && p.every(finite) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180))

@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, getDatabase, todayStr, getActiveSlot, activateSlotDb, migrateLegacyIfNeeded } from './db'
+import { db, getDatabase, getActiveSlot, activateSlotDb, migrateLegacyIfNeeded } from './db'
 import { EXERCISE_SEED, SEED_REV } from './data/exercises.seed'
 import { importLibrary, LIB_REV } from './data/library-import'
 import { ensureTemplatesFor } from './data/routines.seed'
 import { tickReminder } from './lib/reminders'
+import { findOrStartGymSession, openGymSessions, type GymSessionActions } from './lib/gymSession'
 import { FlameIcon, DumbbellIcon, RouteIcon, TrendIcon, UserIcon, ChatIcon } from './components/icons'
 import CoachChat from './components/CoachChat'
 import FirstRun from './views/FirstRun'
@@ -61,16 +62,30 @@ function AppShell({ onUsersChanged }: { onUsersChanged: () => void }) {
   const [tracking, setTracking] = useState(false)
   const [atlas, setAtlas] = useState<{ id: string; token: number } | null>(null)
   const [seedError, setSeedError] = useState('')
+  const [gymError, setGymError] = useState('')
   const seedOnce = useRef<Promise<void> | null>(null)
   // null = đã nạp xong và chưa có profile (hiện onboarding); undefined = đang nạp
   const profile = useLiveQuery(async () => (await db.profile.get(1)) ?? null)
 
-  const startSession = async (slugs: string[], name: string) => {
-    const id = await db.sessions.add({ date: todayStr(), startedAt: new Date(), name, slugs })
+  const [source] = useState(getDatabase)
+  const openSessions = useLiveQuery(() => openGymSessions(source), [source])
+  const resumeSession = (id: number) => {
+    setGymError('')
     setGymInit({ kind: 'session', id })
     setVisited(tabs => new Set([...tabs, 'gym']))
     setTab('gym')
+    window.scrollTo({ top: 0, behavior: 'instant' })
   }
+
+  const startSession = async (slugs: string[], name: string) => {
+    try {
+      const id = await findOrStartGymSession(source, slugs, name)
+      if (source === getDatabase()) resumeSession(id)
+    } catch {
+      if (source === getDatabase()) setGymError('Chưa mở được buổi tập. Hãy thử lại.')
+    }
+  }
+  const gymSessions: GymSessionActions = { openSessions, onStart: startSession, onResume: resumeSession }
 
   const openPlanner = () => {
     setGymInit({ kind: 'weekly' })
@@ -151,9 +166,10 @@ function AppShell({ onUsersChanged }: { onUsersChanged: () => void }) {
     <>
       <main className="app" id="main-content">
         <AppStatus busy={tracking} />
+        {gymError && <p role="alert" className="note">{gymError}</p>}
         <Suspense fallback={<Loading />}>
-          <section hidden={tab !== 'today'} aria-label="Hôm nay"><Today onGoGym={() => { setVisited(tabs => new Set([...tabs, 'gym'])); setTab('gym') }} onQuickStart={startSession} onOpenPlanner={openPlanner} atlas={atlas} onOpenExercise={openExercise} /></section>
-          {visited.has('gym') && <section hidden={tab !== 'gym'} aria-label="Gym"><Gym initial={gymInit} startSession={startSession} /></section>}
+          <section hidden={tab !== 'today'} aria-label="Hôm nay"><Today onGoGym={() => { setVisited(tabs => new Set([...tabs, 'gym'])); setTab('gym') }} gymSessions={gymSessions} onOpenPlanner={openPlanner} atlas={atlas} onOpenExercise={openExercise} /></section>
+          {visited.has('gym') && <section hidden={tab !== 'gym'} aria-label="Gym"><Gym initial={gymInit} gymSessions={gymSessions} /></section>}
           {visited.has('run') && <section hidden={tab !== 'run'} aria-label="Chạy"><Run onTrackingChange={setTracking} /></section>}
           {visited.has('progress') && <section hidden={tab !== 'progress'} aria-label="Tiến trình"><Progress /></section>}
           {visited.has('profile') && <section hidden={tab !== 'profile'} aria-label="Hồ sơ"><ProfileView onUsersChanged={onUsersChanged} /></section>}

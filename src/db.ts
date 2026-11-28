@@ -73,6 +73,15 @@ export interface Session {
   note?: string
 }
 
+type SetTechnique = 'drop' | 'superset' | 'restpause' | 'amrap' | 'warmup'
+
+export interface SetInput {
+  kg: string
+  reps: string
+  rpe: string
+  technique: SetTechnique | ''
+}
+
 export interface SetEntry {
   id?: number
   sessionId: number
@@ -81,7 +90,8 @@ export interface SetEntry {
   kg: number
   reps: number
   rpe?: number
-  technique?: 'drop' | 'superset' | 'restpause' | 'amrap' | 'warmup'
+  technique?: SetTechnique
+  input?: SetInput
   done: boolean
   ts: Date
 }

@@ -1,20 +1,16 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, todayStr, type SetEntry } from '../../db'
+import { getDatabase, type EmberDB, type Session, type SetEntry, type SetInput } from '../../db'
 import ExercisePicker from './ExercisePicker'
 import { REST_BY_MUSCLE } from '../../data/exercises.seed'
+import { finishGymSession, readSetValues, saveGymSet } from '../../lib/gymSession'
 
 type Technique = NonNullable<SetEntry['technique']>
 
-interface Row {
-  id?: number
-  kg: string
-  reps: string
-  rpe: string
-  technique: Technique | ''
-  done: boolean
-  prev: string
-}
+type PriorSet = Pick<SetEntry, 'kg' | 'reps' | 'rpe'>
+type Row = { idx: number; input: SetInput; done: boolean; prev?: PriorSet }
+type Rows = Record<string, Row[]>
+type PendingRow = { slug: string; idx: number; row: Row }
 
 const TECHNIQUES: { id: Technique; label: string }[] = [
   { id: 'warmup', label: 'Khởi động' },
@@ -24,33 +20,35 @@ const TECHNIQUES: { id: Technique; label: string }[] = [
   { id: 'amrap', label: 'AMRAP' }
 ]
 
-function parseRpe(raw: string): number | undefined {
-  if (!raw.trim()) return undefined
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 1 || n > 10) return undefined
-  return n
-}
-
-/** Các set đã hoàn thành của bài này trong những buổi TRƯỚC, gộp theo buổi gần nhất. */
-async function prevSetsFor(slug: string, currentSessionId: number): Promise<string[]> {
-  const all = await db.sets.where('exerciseSlug').equals(slug).toArray()
+async function prevSetsFor(source: EmberDB, slug: string, currentSessionId: number): Promise<PriorSet[]> {
+  const all = await source.sets.where('exerciseSlug').equals(slug).toArray()
   const done = all.filter(s => s.done && s.sessionId !== currentSessionId)
   if (done.length === 0) return []
   const sessionIds = [...new Set(done.map(s => s.sessionId))]
-  const sessions = (await db.sessions.bulkGet(sessionIds)).filter(s => s != null) as { id: number; startedAt: Date }[]
+  const sessions = (await source.sessions.bulkGet(sessionIds)).filter((s): s is Session => s?.endedAt != null)
   sessions.sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
   const latest = sessions[0]
   if (!latest) return []
-  return done
-    .filter(s => s.sessionId === latest.id)
-    .sort((a, b) => a.idx - b.idx)
-    .map(s => s.rpe != null ? `${s.kg}×${s.reps} @${s.rpe}` : `${s.kg}×${s.reps}`)
+  return done.filter(s => s.sessionId === latest.id).sort((a, b) => a.idx - b.idx)
 }
 
-function parsePrev(prev: string): { kg: string; reps: string } {
-  const m = prev.match(/^([\d.]+)×(\d+)$/)
-  if (m) return { kg: m[1], reps: m[2] }
-  return { kg: '', reps: '' }
+function priorSet(prior: PriorSet[], idx: number): PriorSet | undefined {
+  return prior[idx] ?? prior[prior.length - 1]
+}
+
+function makeRow(idx: number, prev?: PriorSet, saved?: SetEntry): Row {
+  const values = saved ?? prev
+  return {
+    idx,
+    input: saved?.input ?? {
+      kg: values ? String(values.kg) : '',
+      reps: values ? String(values.reps) : '',
+      rpe: saved?.rpe == null ? '' : String(saved.rpe),
+      technique: saved?.technique ?? ''
+    },
+    done: saved?.done ?? false,
+    prev
+  }
 }
 
 function fmtDuration(ms: number): string {
@@ -61,19 +59,25 @@ function fmtDuration(ms: number): string {
 }
 
 export default function SessionRunner({ id, onDone }: { id: number; onDone: () => void }) {
+  const [source] = useState(getDatabase)
   const [slugs, setSlugs] = useState<string[]>([])
-  const [rows, setRows] = useState<Record<string, Row[]>>({})
-  const [prevBySlug, setPrevBySlug] = useState<Record<string, string[]>>({})
+  const [rows, setRows] = useState<Rows>({})
+  const rowsRef = useRef<Rows>({})
+  const pending = useRef(new Map<string, PendingRow>())
+  const actionInProgress = useRef(false)
+  const [prevBySlug, setPrevBySlug] = useState<Record<string, PriorSet[]>>({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const [loaded, setLoaded] = useState(false)
   const [picker, setPicker] = useState(false)
   const [now, setNow] = useState(Date.now())
   const [restLeft, setRestLeft] = useState<number | null>(null)
   const [restSec, setRestSec] = useState(90)
   const [restTuned, setRestTuned] = useState(false)
-  const [summary, setSummary] = useState<null | { volume: number; setsDone: number; exercises: number; durationMin: number }>(null)
+  const [summary, setSummary] = useState<Awaited<ReturnType<typeof finishGymSession>> | null>(null)
 
-  const session = useLiveQuery(() => db.sessions.get(id))
-  const exercises = useLiveQuery(() => db.exercises.toArray())
+  const session = useLiveQuery(async () => (await source.sessions.get(id)) ?? null, [source, id])
+  const exercises = useLiveQuery(() => source.exercises.toArray(), [source])
   const nameOf = useMemo(() => {
     const m = new Map((exercises ?? []).map(e => [e.slug, e]))
     return (slug: string) => {
@@ -83,9 +87,10 @@ export default function SessionRunner({ id, onDone }: { id: number; onDone: () =
   }, [exercises])
 
   useEffect(() => {
+    if (summary || session?.endedAt) return
     const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
-  }, [])
+  }, [summary, session?.endedAt])
 
   useEffect(() => {
     if (restLeft == null || restLeft <= 0) return
@@ -94,133 +99,156 @@ export default function SessionRunner({ id, onDone }: { id: number; onDone: () =
   }, [restLeft != null && restLeft > 0])
 
   useEffect(() => {
-    void (async () => {
-      const s = await db.sessions.get(id)
+    let cancelled = false
+    const load = async () => {
+      const s = await source.sessions.get(id)
       const order = s?.slugs ?? []
-      const existing = await db.sets.where('sessionId').equals(id).toArray()
-      const grouped: Record<string, Row[]> = {}
-      for (const st of [...existing].sort((a, b) => a.idx - b.idx)) {
-        ;(grouped[st.exerciseSlug] ??= []).push({
-          id: st.id, kg: String(st.kg), reps: String(st.reps), done: st.done, prev: '',
-          rpe: st.rpe != null ? String(st.rpe) : '', technique: st.technique ?? ''
-        })
-      }
-      const prevs: Record<string, string[]> = {}
-      for (const slug of order) prevs[slug] = await prevSetsFor(slug, id)
-      const filled: Record<string, Row[]> = {}
+      const [existing, prior] = await Promise.all([
+        source.sets.where('sessionId').equals(id).toArray(),
+        Promise.all(order.map(slug => prevSetsFor(source, slug, id)))
+      ])
+      if (cancelled) return
+      const prevs = Object.fromEntries(order.map((slug, index) => [slug, prior[index]]))
+      const filled: Rows = {}
       for (const slug of order) {
-        const p = prevs[slug] ?? []
-        const existingRows = grouped[slug] ?? []
-        filled[slug] = existingRows.length > 0
-          ? existingRows.map((r, i) => ({ ...r, prev: p[i] ?? p[p.length - 1] ?? '' }))
-          : [makeRow(slug, 0, p)] // buổi mới theo kế hoạch: tự tạo hiệp đầu với số lần trước
+        const saved = existing.filter(set => set.exerciseSlug === slug).sort((a, b) => a.idx - b.idx)
+        filled[slug] = saved.length > 0
+          ? saved.map(set => makeRow(set.idx, priorSet(prevs[slug], set.idx), set))
+          : [makeRow(0, priorSet(prevs[slug], 0))]
       }
-      setSlugs(order); setRows(filled); setPrevBySlug(prevs); setLoaded(true)
-    })()
-  }, [id])
+      rowsRef.current = filled
+      setRows(filled)
+      setSlugs(order)
+      setPrevBySlug(prevs)
+      setLoaded(true)
+    }
+    void load().catch(() => { if (!cancelled) setError('Chưa đọc được buổi tập. Hãy quay lại và thử mở lại.') })
+    return () => { cancelled = true }
+  }, [source, id])
 
-  const saveOrder = async (order: string[]) => {
-    await db.sessions.update(id, { slugs: order })
+  const writeRow = async (key: string, edit: PendingRow) => {
+    await saveGymSet(source, id, edit.slug, edit.idx, edit.row.input, edit.row.done)
+    if (pending.current.get(key) === edit) pending.current.delete(key)
   }
 
-  const addExercise = async (slug: string) => {
-    if (slugs.includes(slug)) { setPicker(false); return }
-    const prev = await prevSetsFor(slug, id)
-    setPrevBySlug(p => ({ ...p, [slug]: prev }))
-    const order = [...slugs, slug]
-    setSlugs(order)
-    setRows(r => ({ ...r, [slug]: [makeRow(slug, 0, prev)] }))
-    await saveOrder(order)
-    setPicker(false)
-  }
+  const flushRows = () => Promise.all([...pending.current].map(([key, edit]) => writeRow(key, edit)))
 
-  const makeRow = (slug: string, idx: number, prev: string[]): Row => {
-    const p = prev[idx] ?? prev[prev.length - 1] ?? ''
-    const parsed = parsePrev(p)
-    return { kg: parsed.kg, reps: parsed.reps, rpe: '', technique: '', done: false, prev: p }
-  }
-
-  const addSet = (slug: string) => {
-    setRows(r => {
-      const arr = r[slug] ?? []
-      const row = makeRow(slug, arr.length, prevBySlug[slug] ?? [])
-      return { ...r, [slug]: [...arr, row] }
-    })
-  }
-
-  const updateRow = (slug: string, idx: number, patch: Partial<Row>) => {
-    setRows(r => {
-      const arr = [...(r[slug] ?? [])]
-      arr[idx] = { ...arr[idx], ...patch }
-      return { ...r, [slug]: arr }
-    })
-  }
-
-  const writeMeta = async (setId: number, rpeRaw: string, technique: Technique | '') => {
-    const rpe = parseRpe(rpeRaw)
-    await db.sets.where('id').equals(setId).modify(row => {
-      if (rpe == null) delete row.rpe
-      else row.rpe = rpe
-      if (!technique) delete row.technique
-      else row.technique = technique
-    })
-  }
-
-  const tick = async (slug: string, idx: number) => {
-    const row = rows[slug]?.[idx]
-    if (!row) return
-    if (!row.done) {
-      const kg = Number(row.kg), reps = Number(row.reps)
-      if (!(kg >= 0 && reps > 0)) return
-      const rpe = parseRpe(row.rpe)
-      const technique = row.technique || undefined
-      const entry: SetEntry = { sessionId: id, exerciseSlug: slug, idx, kg, reps, done: true, ts: new Date() }
-      if (rpe != null) entry.rpe = rpe
-      if (technique) entry.technique = technique
-      if (row.id != null) {
-        await db.sets.update(row.id, { kg, reps, done: true })
-        await writeMeta(row.id, row.rpe, row.technique)
-        updateRow(slug, idx, { done: true })
-      } else {
-        const newId = await db.sets.add(entry)
-        updateRow(slug, idx, { id: newId, done: true })
-      }
-      setRestLeft(restTuned ? restSec : restFor(slug))
-    } else {
-      if (row.id != null) await db.sets.update(row.id, { done: false })
-      updateRow(slug, idx, { done: false })
+  const runAction = async (action: () => Promise<void>) => {
+    if (actionInProgress.current) return
+    actionInProgress.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await flushRows()
+      await action()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Chưa lưu được buổi tập. Hãy thử lại.')
+    } finally {
+      actionInProgress.current = false
+      setBusy(false)
     }
   }
 
-  const removeExercise = async (slug: string) => {
-    await db.sets.where('sessionId').equals(id).and(s => s.exerciseSlug === slug).delete()
-    const order = slugs.filter(s => s !== slug)
-    setSlugs(order)
-    await saveOrder(order)
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (pending.current.size === 0) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [])
+
+  const replaceExerciseRows = (slug: string, next: Row[]) => {
+    rowsRef.current = { ...rowsRef.current, [slug]: next }
+    setRows(rowsRef.current)
   }
+
+  const persistChange = (slug: string, position: number, row: Row) => {
+    if (actionInProgress.current) return
+    const next = [...rowsRef.current[slug]]
+    next[position] = row
+    replaceExerciseRows(slug, next)
+    const key = JSON.stringify([slug, row.idx])
+    const edit = { slug, idx: row.idx, row }
+    pending.current.set(key, edit)
+    setError('')
+    void writeRow(key, edit).catch(() => {
+      if (pending.current.get(key) === edit) setError('Chưa lưu được hiệp. Thử lại bằng nút Lưu thay đổi.')
+    })
+  }
+
+  const addExercise = (slug: string) => runAction(async () => {
+    const prev = await prevSetsFor(source, slug, id)
+    const order = await source.transaction('rw', source.sessions, async () => {
+      const current = await source.sessions.get(id)
+      if (!current || current.endedAt) throw new Error('Buổi tập đã kết thúc.')
+      const order = [...new Set([...(current.slugs ?? []), slug])]
+      await source.sessions.update(id, { slugs: order })
+      return order
+    })
+    if (!rowsRef.current[slug]) replaceExerciseRows(slug, [makeRow(0, priorSet(prev, 0))])
+    setSlugs(order.filter(item => rowsRef.current[item]))
+    setPrevBySlug(previous => ({ ...previous, [slug]: prev }))
+    setPicker(false)
+  })
+
+  const addSet = (slug: string) => {
+    const exerciseRows = rowsRef.current[slug]
+    const idx = (exerciseRows.at(-1)?.idx ?? -1) + 1
+    persistChange(slug, exerciseRows.length, makeRow(idx, priorSet(prevBySlug[slug] ?? [], idx)))
+  }
+
+  const editInput = (slug: string, idx: number, patch: Partial<SetInput>) => {
+    const row = rowsRef.current[slug][idx]
+    persistChange(slug, idx, { ...row, input: { ...row.input, ...patch } })
+  }
+
+  const tick = (slug: string, idx: number) => {
+    if (actionInProgress.current) return
+    const row = rowsRef.current[slug]?.[idx]
+    if (!row) return
+    if (!row.done && !readSetValues(row.input)) {
+      setError('Nhập số lần nguyên dương, kg từ 0 trở lên và RPE từ 1 đến 10 nếu có.')
+      return
+    }
+    persistChange(slug, idx, { ...row, done: !row.done })
+    if (!row.done) setRestLeft(restTuned ? restSec : restFor(slug))
+  }
+
+  const removeExercise = (slug: string) => runAction(async () => {
+    await source.transaction('rw', source.sessions, source.sets, async () => {
+      const current = await source.sessions.get(id)
+      if (!current || current.endedAt) throw new Error('Buổi tập đã kết thúc.')
+      await source.sets.where('sessionId').equals(id).and(set => set.exerciseSlug === slug).delete()
+      await source.sessions.update(id, { slugs: (current.slugs ?? []).filter(item => item !== slug) })
+    })
+    const next = { ...rowsRef.current }
+    delete next[slug]
+    rowsRef.current = next
+    setRows(next)
+    setSlugs(previous => previous.filter(item => item !== slug))
+  })
 
   const restFor = (slug: string): number => {
     const ex = exercises?.find(e => e.slug === slug)
     return REST_BY_MUSCLE[ex?.muscle ?? 'other'] ?? 90
   }
 
-  const finish = async () => {
+  const finish = () => {
+    if (actionInProgress.current) return
     if (!window.confirm('Kết thúc buổi tập?')) return
-    const allRows = slugs.flatMap(slug => rows[slug] ?? [])
-    const doneRows = allRows.filter(r => r.done)
-    const volume = doneRows.reduce((a, r) => a + Number(r.kg || 0) * Number(r.reps || 0), 0)
-    const ended = new Date()
-    await db.sessions.update(id, { endedAt: ended })
-    setRestLeft(null)
-    setSummary({
-      volume: Math.round(volume),
-      setsDone: doneRows.length,
-      exercises: slugs.length,
-      durationMin: Math.max(1, Math.round((ended.getTime() - session!.startedAt.getTime()) / 60000))
+    return runAction(async () => {
+      const result = await finishGymSession(source, id)
+      setRestLeft(null)
+      setSummary(result)
     })
   }
 
-  if (!loaded || !session) return null
+  if (session === null || (!loaded && error)) {
+    return <div className="card"><p role="alert">{error || 'Không tìm thấy buổi tập.'}</p><button className="btn" onClick={onDone}>Quay lại</button></div>
+  }
+  if (!loaded || !session) return <p role="status">Đang mở buổi tập…</p>
 
   if (summary) {
     return (
@@ -240,21 +268,27 @@ export default function SessionRunner({ id, onDone }: { id: number; onDone: () =
     )
   }
 
+  if (session.endedAt && !busy) {
+    return <div className="card"><p>Buổi tập đã kết thúc.</p><button className="btn" onClick={onDone}>Quay lại</button></div>
+  }
+
   const started = session.startedAt.getTime()
 
   return (
     <>
       <div style={{ paddingTop: 18 }}>
-        <button type="button" onClick={onDone} style={{ background: 'none', border: 'none', color: 'var(--text-2)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Thoát (buổi vẫn được lưu)</button>
+        <button type="button" disabled={busy} onClick={() => runAction(async () => onDone())} style={{ background: 'none', border: 'none', color: 'var(--text-2)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Thoát (buổi vẫn được lưu)</button>
         <h1 className="h">{session.name}</h1>
-        <div className="meta ringnum">{todayStr()} · đã tập {fmtDuration(now - started)}</div>
+        <div className="meta ringnum">{session.date} · đã tập {fmtDuration(now - started)}</div>
+        {error && <p className="note" role="alert">{error}</p>}
+        {error && pending.current.size > 0 && <button className="btn ghost" disabled={busy} onClick={() => runAction(async () => {})}>Lưu thay đổi</button>}
       </div>
 
       {slugs.map(slug => (
         <div className="card" key={slug} style={{ padding: 14 }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <div className="card-title" style={{ flex: 1 }}>{nameOf(slug)}</div>
-            <button type="button" onClick={() => removeExercise(slug)} style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer', fontSize: 16 }} aria-label={`Bỏ ${nameOf(slug)}`}>×</button>
+            <button type="button" disabled={busy} onClick={() => removeExercise(slug)} style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer', fontSize: 16 }} aria-label={`Bỏ ${nameOf(slug)}`}>×</button>
           </div>
           <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8, fontSize: 13 }}>
             <thead>
@@ -271,19 +305,21 @@ export default function SessionRunner({ id, onDone }: { id: number; onDone: () =
                 <Fragment key={idx}>
                 <tr style={{ borderTop: '1px solid var(--line)' }}>
                   <td style={{ padding: '8px 0', color: row.done ? 'var(--ok)' : 'var(--text-2)', fontWeight: 600 }}>{idx + 1}</td>
-                  <td style={{ padding: '8px 0', color: 'var(--text-3)', fontSize: 12 }}>{row.prev}</td>
+                  <td style={{ padding: '8px 0', color: 'var(--text-3)', fontSize: 12 }}>
+                    {row.prev && `${row.prev.kg}×${row.prev.reps}${row.prev.rpe == null ? '' : ` @${row.prev.rpe}`}`}
+                  </td>
                   <td style={{ padding: '4px 6px 4px 0' }}>
-                    <input type="number" inputMode="decimal" step="0.25" placeholder="kg" value={row.kg}
-                      onChange={e => updateRow(slug, idx, { kg: e.target.value })}
+                    <input type="number" inputMode="decimal" step="0.25" placeholder="kg" disabled={busy} value={row.input.kg}
+                      onChange={e => editInput(slug, idx, { kg: e.target.value })}
                       style={{ width: 72, padding: '8px 8px', fontSize: 14 }} aria-label={`Hiệp ${idx + 1} kg`} />
                   </td>
                   <td style={{ padding: '4px 0' }}>
-                    <input type="number" inputMode="numeric" step="1" placeholder="reps" value={row.reps}
-                      onChange={e => updateRow(slug, idx, { reps: e.target.value })}
+                    <input type="number" inputMode="numeric" step="1" placeholder="reps" disabled={busy} value={row.input.reps}
+                      onChange={e => editInput(slug, idx, { reps: e.target.value })}
                       style={{ width: 60, padding: '8px 8px', fontSize: 14 }} aria-label={`Hiệp ${idx + 1} lần`} />
                   </td>
                   <td>
-                    <button type="button" onClick={() => tick(slug, idx)} aria-label={`Hoàn thành hiệp ${idx + 1}`}
+                    <button type="button" disabled={busy} onClick={() => tick(slug, idx)} aria-pressed={row.done} aria-label={`Hoàn thành hiệp ${idx + 1}`}
                       style={{ width: 34, height: 34, borderRadius: '50%', border: row.done ? 'none' : '1px solid var(--line-2)', background: row.done ? 'var(--ok)' : 'transparent', color: row.done ? '#06281A' : 'var(--text-3)', cursor: 'pointer', fontSize: 15, fontWeight: 700 }}>
                       ✓
                     </button>
@@ -294,22 +330,14 @@ export default function SessionRunner({ id, onDone }: { id: number; onDone: () =
                     <div className="set-meta">
                       <label>
                         RPE
-                        <input type="number" inputMode="numeric" min={1} max={10} step={1} placeholder="1–10" value={row.rpe}
+                        <input type="number" inputMode="numeric" min={1} max={10} step={1} placeholder="1–10" disabled={busy} value={row.input.rpe}
                           aria-label={`Hiệp ${idx + 1} RPE`}
-                          onChange={e => {
-                            const rpe = e.target.value
-                            updateRow(slug, idx, { rpe })
-                            if (row.done && row.id != null) void writeMeta(row.id, rpe, row.technique)
-                          }} />
+                          onChange={e => editInput(slug, idx, { rpe: e.target.value })} />
                       </label>
                       <label>
                         Kỹ thuật
-                        <select aria-label={`Hiệp ${idx + 1} kỹ thuật`} value={row.technique}
-                          onChange={e => {
-                            const technique = e.target.value as Technique | ''
-                            updateRow(slug, idx, { technique })
-                            if (row.done && row.id != null) void writeMeta(row.id, row.rpe, technique)
-                          }}>
+                        <select aria-label={`Hiệp ${idx + 1} kỹ thuật`} disabled={busy} value={row.input.technique}
+                          onChange={e => editInput(slug, idx, { technique: e.target.value as Technique | '' })}>
                           <option value="">Không gắn</option>
                           {TECHNIQUES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
                         </select>
@@ -321,7 +349,7 @@ export default function SessionRunner({ id, onDone }: { id: number; onDone: () =
               ))}
             </tbody>
           </table>
-          <button className="btn ghost" style={{ marginTop: 8, padding: 10, fontSize: 12 }} onClick={() => addSet(slug)}>+ Thêm hiệp</button>
+          <button className="btn ghost" disabled={busy} style={{ marginTop: 8, padding: 10, fontSize: 12 }} onClick={() => addSet(slug)}>+ Thêm hiệp</button>
         </div>
       ))}
 
@@ -332,8 +360,8 @@ export default function SessionRunner({ id, onDone }: { id: number; onDone: () =
         </div>
       )}
 
-      <button className="btn ghost" style={{ marginTop: 14 }} onClick={() => setPicker(true)}>+ Thêm bài tập</button>
-      <button className="btn" style={{ marginTop: 10 }} onClick={finish}>KẾT THÚC BUỔI</button>
+      <button className="btn ghost" disabled={busy} style={{ marginTop: 14 }} onClick={() => setPicker(true)}>+ Thêm bài tập</button>
+      <button className="btn" disabled={busy} style={{ marginTop: 10 }} onClick={finish}>KẾT THÚC BUỔI</button>
 
       {picker && (
         <ExercisePicker exercises={exercises ?? []} picked={slugs} onPick={addExercise} onClose={() => setPicker(false)} />

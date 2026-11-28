@@ -1,5 +1,7 @@
 """Smoke test EMBER: onboarding → 2 hồ sơ → kiểm chứng cách ly dữ liệu."""
+import json
 import sys
+from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 BASE = 'http://localhost:5173'
@@ -190,7 +192,8 @@ with sync_playwright() as p:
     page.locator('.tab').filter(has_text='Gym').click()
     page.click('button:has-text("Thư viện")')
     page.wait_for_selector('button:has-text("BẮT ĐẦU BUỔI TẬP MỚI")')
-    page.click('button:has-text("BẮT ĐẦU BUỔI TẬP MỚI")')
+    # Rapid repeated starts must resolve to a single session.
+    page.get_by_role('button', name='BẮT ĐẦU BUỔI TẬP MỚI', exact=True).evaluate('(button) => { button.click(); button.click() }')
     page.wait_for_selector('button:has-text("+ Thêm bài tập")')
     page.click('button:has-text("+ Thêm bài tập")')
     page.get_by_role('heading', name='Thêm bài tập').wait_for()
@@ -200,18 +203,31 @@ with sync_playwright() as p:
     page.get_by_label('Hiệp 1 lần').fill('8')
     page.get_by_label('Hiệp 1 RPE').fill('8')
     page.get_by_label('Hiệp 1 kỹ thuật').select_option('drop')
+    page.get_by_role('button', name='← Thoát (buổi vẫn được lưu)', exact=True).click()
+    page.get_by_role('heading', name='Tuần này đi theo lịch.').wait_for()
+    page.reload()
+    page.get_by_role('button', name='TIẾP TỤC BUỔI TẬP', exact=True).click()
+    ok('Buổi tập: khôi phục kg và số lần sau tải lại', page.get_by_label('Hiệp 1 kg').input_value() == '60' and page.get_by_label('Hiệp 1 lần').input_value() == '8')
+    ok('Buổi tập: khôi phục RPE và kỹ thuật', page.get_by_label('Hiệp 1 RPE').input_value() == '8' and page.get_by_label('Hiệp 1 kỹ thuật').input_value() == 'drop')
     page.get_by_label('Hoàn thành hiệp 1').click()
-    page.wait_for_timeout(400)
+    page.get_by_label('Hiệp 1 kg').fill('65')
     ok('Buổi tập: không tràn ngang', page.evaluate('() => document.documentElement.scrollWidth <= innerWidth'))
     page.once('dialog', lambda dialog: dialog.accept())
     page.click('button:has-text("KẾT THÚC BUỔI")')
     page.wait_for_selector('button:has-text("Xong")')
-    expect_text(page, '480', 'Buổi tập: volume 60×8 = 480')
+    expect_text(page, '520', 'Buổi tập: tổng kết lấy kg đã chỉnh 65×8 = 520')
     page.click('button:has-text("Xong")')
+    page.locator('.tab').filter(has_text='Hồ sơ').click()
+    with page.expect_download() as download:
+        page.get_by_role('button', name='Xuất backup JSON', exact=True).click()
+    tables = json.loads(Path(download.value.path()).read_bytes())['tables']
+    ok('Buổi tập: bắt đầu hai lần chỉ tạo một buổi', len(tables['sessions']) == 1)
+    ok('Buổi tập: backup lưu số kg đã chỉnh', len(tables['sets']) == 1 and tables['sets'][0]['kg'] == 65)
+    page.locator('.tab').filter(has_text='Hôm nay').click()
     page.get_by_role('button', name='Mở Coach').click()
     page.get_by_role('button', name='Xem tiến độ của tôi').click()
     expect_coach(page, 'Buổi gần nhất', 'Coach: đọc buổi vừa xong')
-    expect_coach(page, '480', 'Coach: volume 480')
+    expect_coach(page, '520', 'Coach: volume giống tổng kết và backup')
     expect_coach(page, 'không thay huấn luyện viên', 'Coach: gợi ý đọc nhật ký')
     page.get_by_label('Nhắn cho Coach').fill('tay trước tập bài gì')
     page.get_by_role('button', name='Gửi', exact=True).click()
@@ -220,7 +236,14 @@ with sync_playwright() as p:
     page.get_by_role('dialog', name='Mô hình cơ thể').wait_for()
     expect_text(page, 'Bắp tay trước', 'Mô hình: thông tin tay trước')
     page.get_by_role('button', name='Đóng mô hình').click()
-    page.get_by_role('button', name='BẮT ĐẦU TẬP').wait_for()
+    page.locator('.tab').filter(has_text='Gym').click()
+    page.get_by_role('button', name='Thư viện', exact=True).click()
+    page.get_by_role('button', name='BẮT ĐẦU BUỔI TẬP MỚI', exact=True).click()
+    page.get_by_role('button', name='+ Thêm bài tập', exact=True).click()
+    page.get_by_label('Tìm bài tập để thêm').fill('Bench Press')
+    page.locator('button').filter(has_text='Bench Press').first.click()
+    expect_text(page, '65×8 @8', 'Buổi tập: hiện RPE của hiệp trước')
+    ok('Buổi tập: điền số liệu hiệp trước có RPE', page.get_by_label('Hiệp 1 kg').input_value() == '65' and page.get_by_label('Hiệp 1 lần').input_value() == '8')
 
     drop_expected_backend_noise(page)
     errors.extend(page.evaluate('window.__errs'))

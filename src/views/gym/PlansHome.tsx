@@ -4,11 +4,12 @@ import { db } from '../../db'
 import TodayPlanCard from '../../components/TodayPlanCard'
 import { weekdayShort, ROUTINE_TEMPLATES, createRoutineFromTemplate } from '../../data/routines.seed'
 import { suggestPlans } from '../../lib/planSuggest'
+import type { GymSessionActions } from '../../lib/gymSession'
 
 const DAY_CHOICES = [2, 3, 4, 5, 6]
 
-export default function PlansHome({ onStart, onEdit, onOpenPlanner }: {
-  onStart: (slugs: string[], name: string) => void
+export default function PlansHome({ gymSessions, onEdit, onOpenPlanner }: {
+  gymSessions: GymSessionActions
   onEdit: (id: number) => void
   onOpenPlanner: () => void
 }) {
@@ -50,7 +51,7 @@ export default function PlansHome({ onStart, onEdit, onOpenPlanner }: {
         <div className="meta">Kế hoạch và thư viện để bạn tự xem. Vào buổi chỉ cần bấm bắt đầu, tập xong thì kết thúc.</div>
       </div>
 
-      <TodayPlanCard onStart={onStart} />
+      <TodayPlanCard {...gymSessions} />
 
       <div className="card">
         <div className="eyebrow">GỢI Ý CHO BẠN</div>
