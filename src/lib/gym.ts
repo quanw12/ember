@@ -1,4 +1,4 @@
-import { db, type Exercise, type Run, type Session } from '../db'
+import { db, type Exercise, type Session } from '../db'
 import { jsDayToWeekday } from '../data/routines.seed'
 
 /** Đầu tuần (thứ hai) của một ngày bất kỳ — dùng chung cho biểu đồ tuần. */
@@ -11,10 +11,9 @@ export function weekStart(d: Date): Date {
 }
 
 /** Ngày "có lửa": buổi tập HOÀN THÀNH (session kết thúc), buổi chạy, hoặc check-in thắp lửa không cần ảnh. */
-export function workoutDates(sessions: Session[] | undefined, runs: Run[] | undefined, checkins?: { date: string }[]): Set<string> {
-  const set = new Set<string>()
+export function workoutDates(sessions: Session[] | undefined, runDates: string[] | undefined, checkins?: { date: string }[]): Set<string> {
+  const set = new Set(runDates)
   for (const s of sessions ?? []) if (s.endedAt != null) set.add(s.date)
-  for (const r of runs ?? []) set.add(r.date)
   for (const c of checkins ?? []) set.add(c.date)
   return set
 }

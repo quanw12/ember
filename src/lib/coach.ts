@@ -1,4 +1,4 @@
-import type { BodyLog, Exercise, Profile, RoutineDay, Run, Session, SetEntry } from '../db'
+import type { BodyLog, Exercise, Profile, RoutineDay, Session, SetEntry } from '../db'
 import { todayStr } from '../db'
 import { ALLOWED_EQUIPMENT } from '../data/routines.seed'
 import { exNames, streakOf, workoutDates } from './gym'
@@ -63,7 +63,7 @@ export function coachFactsFrom(input: {
   profile: Profile
   sessions: Session[]
   sets: SetEntry[]
-  runs: Run[]
+  runDays: string[]
   checkins: { date: string }[]
   bodyLogs: BodyLog[]
 }): CoachFacts {
@@ -77,7 +77,7 @@ export function coachFactsFrom(input: {
   const doneSets = last ? input.sets.filter(set => set.done && set.sessionId === last.id) : []
   return {
     weightKg: weighed?.weightKg ?? input.profile.weightKg,
-    streak: streakOf(workoutDates(input.sessions, input.runs, input.checkins), todayStr()),
+    streak: streakOf(workoutDates(input.sessions, input.runDays, input.checkins), todayStr()),
     goal: input.profile.goal,
     lastSession: last ? {
       name: last.name,

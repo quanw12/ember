@@ -16,6 +16,12 @@ PNG = Path('public/icon-192.png').read_bytes()
 MOCK_GPS = """() => {
   window.__rejections = [];
   window.__clicks = [];
+  window.__draftWrites = 0;
+  const nativePut = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function(value, ...args) {
+    if (this.name === 'settings' && value?.key === 'runDraft') window.__draftWrites++;
+    return nativePut.call(this, value, ...args);
+  };
   document.addEventListener('click', e => window.__clicks.push(e.target.closest('button')?.textContent || e.target.tagName), true);
   window.addEventListener('unhandledrejection', e => window.__rejections.push(String(e.reason)));
   Object.defineProperty(navigator, 'geolocation', { value: {
@@ -140,8 +146,20 @@ def run(engine, name):
     page.get_by_role('button', name='TIẾP TỤC', exact=True).click()
     gps(page, 10.79, stamp + 30000)
     gps(page, 10.7903, stamp + 40000)
+    route = page.locator('[aria-label="Bản đồ lộ trình đang chạy"] .leaflet-overlay-pane path[fill="none"]')
+    expect(route).to_have_count(2)
     page.get_by_role('button', name='TẠM DỪNG', exact=True).click()
+    page.wait_for_function("""() => new Promise(resolve => {
+      const request = indexedDB.open('ember-' + localStorage.getItem('emberActive'));
+      request.onsuccess = () => {
+        const db = request.result;
+        const query = db.transaction('settings').objectStore('settings').get('runDraft');
+        query.onsuccess = () => { resolve(query.result?.value.points.length === 4); db.close(); };
+      };
+    })""")
+    draft_writes = page.evaluate('window.__draftWrites')
     page.wait_for_timeout(5500)
+    assert page.evaluate('window.__draftWrites') == draft_writes, 'unchanged paused draft was rewritten'
     page.once('dialog', lambda dialog: dialog.accept())
     page.reload()
     expect(page.locator('.today-heading')).to_be_visible()
@@ -157,6 +175,10 @@ def run(engine, name):
     assert .06 <= saved['runs'][0]['distanceKm'] <= .08, 'paused distance was counted'
     assert not any(row['key'] == 'runDraft' for row in saved['settings'])
     print(f'PASS {name}: GPS first fix, pause, tab preservation, draft reload/recovery, atomic run save')
+    nav(page, 'Hôm nay')
+    expect(page.locator('.week-overview')).to_contain_text('1 buổi')
+    expect(page.locator('.week-overview')).to_contain_text('0.1 km')
+    expect(page.locator('.week-overview')).to_contain_text('1 ngày')
     nav(page, 'Chạy')
     page.locator('section[aria-label="Chạy"] button.kv').first.click()
     expect(page.locator('[aria-label="Lộ trình buổi chạy"].leaflet-container')).to_be_visible()

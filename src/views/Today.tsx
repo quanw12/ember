@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, movingAvg, getActiveSlot } from '../db'
 import { macroPlan, GOAL_OPTIONS, toDisplayW, cycleInfo, PHASE_LABEL, type Unit } from '../lib/calc'
 import { streakOf, workoutDates, isWeekend, weekKey, plannedThisWeek, localIso, weekStart } from '../lib/gym'
+import { runDates, runWeek } from '../lib/runHistory'
 import { FlameIcon } from '../components/icons'
 import TargetPhoto from '../components/TargetPhoto'
 import TodayPlanCard from '../components/TodayPlanCard'
@@ -26,13 +27,15 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
   onOpenExercise: (slug: string) => void
 }) {
   const today = useToday()
+  const monday = localIso(weekStart(new Date(`${today}T00:00:00`)))
   const profile = useLiveQuery(() => db.profile.get(1))
   const bodyLogs = useLiveQuery(() => db.bodyLogs.orderBy('date').toArray())
   const todayNutrition = useLiveQuery(() => db.nutritionLogs.where('date').equals(today).first(), [today])
   const todaySleep = useLiveQuery(() => db.sleepLogs.where('date').equals(today).first(), [today])
   const sessions = useLiveQuery(() => db.sessions.toArray())
   const checkins = useLiveQuery(() => db.checkins.toArray())
-  const runs = useLiveQuery(() => db.runs.toArray())
+  const runDays = useLiveQuery(() => runDates(db))
+  const weekRuns = useLiveQuery(() => runWeek(db, monday, today), [monday, today])
   const cycleQ = useLiveQuery(() => db.cycleLogs.orderBy('date').reverse().toArray())
   const unitRow = useLiveQuery(() => db.settings.get('unit'))
   const unit = (unitRow?.value as Unit | undefined) ?? 'kg'
@@ -75,13 +78,10 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
   }
 
   // Streak/lửa: ngày có buổi tập hoàn thành, buổi chạy, HOẶC check-in thắp lửa (không cần ảnh)
-  const litDates = workoutDates(sessions, runs, checkins)
+  const litDates = workoutDates(sessions, runDays, checkins)
   const checkedInToday = (checkins ?? []).some(c => c.date === today)
   const streak = streakOf(litDates, today)
-  const monday = localIso(weekStart(new Date()))
   const weekSessions = (sessions ?? []).filter(s => s.endedAt && s.date >= monday && s.date <= today).length
-  const weekRuns = (runs ?? []).filter(r => r.date >= monday && r.date <= today)
-  const weekKm = weekRuns.reduce((sum, r) => sum + r.distanceKm, 0)
 
   // Dải 7 ngày gần nhất cho card check-in (đậm dần theo lửa)
   const last7: { date: string; lit: boolean }[] = []
@@ -172,8 +172,8 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
       </div>
 
       <div className="week-overview" aria-label="Tổng quan tuần này">
-        <div><span className="metric-value">{weekSessions + weekRuns.length}<small> buổi</small></span><span>Tuần này</span></div>
-        <div><span className="metric-value">{weekKm.toFixed(1)}<small> km</small></span><span>Đã chạy</span></div>
+        <div><span className="metric-value">{weekSessions + (weekRuns?.count ?? 0)}<small> buổi</small></span><span>Tuần này</span></div>
+        <div><span className="metric-value">{(weekRuns?.distanceKm ?? 0).toFixed(1)}<small> km</small></span><span>Đã chạy</span></div>
         <div><span className="metric-value">{streak}<small> ngày</small></span><span>Giữ lửa liên tiếp</span></div>
       </div>
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getActiveSlot, type RoutineDay } from '../db'
 import { macroPlan } from '../lib/calc'
+import { runDates } from '../lib/runHistory'
 import {
   coachFactsFrom, coachGreeting, coachRespond,
   type CoachCtx, type CoachMsg, type CoachState
@@ -17,7 +18,7 @@ export default function CoachChat({ onClose, onOpenMuscle }: {
   const exercises = useLiveQuery(() => db.exercises.toArray())
   const sessions = useLiveQuery(() => db.sessions.toArray())
   const sets = useLiveQuery(() => db.sets.toArray())
-  const runs = useLiveQuery(() => db.runs.toArray())
+  const runDays = useLiveQuery(() => runDates(db))
   const checkins = useLiveQuery(() => db.checkins.toArray())
   const bodyLogs = useLiveQuery(() => db.bodyLogs.toArray())
   const activeRow = useLiveQuery(() => db.settings.get('activeRoutineId'))
@@ -32,7 +33,7 @@ export default function CoachChat({ onClose, onOpenMuscle }: {
 
   // Chào khi đã nạp đủ context (chỉ 1 lần).
   const ctx: CoachCtx | null = (() => {
-    if (!profile || !exercises || !sessions || !sets || !runs || !checkins || !bodyLogs) return null
+    if (!profile || !exercises || !sessions || !sets || !runDays || !checkins || !bodyLogs) return null
     const plan = macroPlan(profile)
     return {
       sex: profile.sex,
@@ -40,7 +41,7 @@ export default function CoachChat({ onClose, onOpenMuscle }: {
       kcal: plan.kcal,
       proteinG: plan.proteinG,
       exercises,
-      facts: coachFactsFrom({ profile, sessions, sets, runs, checkins, bodyLogs })
+      facts: coachFactsFrom({ profile, sessions, sets, runDays, checkins, bodyLogs })
     }
   })()
 
