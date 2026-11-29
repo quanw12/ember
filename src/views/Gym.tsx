@@ -5,6 +5,7 @@ import SessionRunner from './gym/SessionRunner'
 import PlansHome from './gym/PlansHome'
 import PlanEditor from './gym/PlanEditor'
 import WeeklyPlanner from './gym/WeeklyPlanner'
+import type { GymSessionActions } from '../lib/gymSession'
 
 export type GymView =
   | { kind: 'plans' }
@@ -14,9 +15,9 @@ export type GymView =
   | { kind: 'plan'; id: number }
   | { kind: 'session'; id: number }
 
-export default function Gym({ initial, startSession }: {
+export default function Gym({ initial, gymSessions }: {
   initial?: GymView
-  startSession: (slugs: string[], name: string) => void
+  gymSessions: GymSessionActions
 }) {
   const [view, setView] = useState<GymView>(initial ?? { kind: 'plans' })
   useEffect(() => { if (initial) setView(initial) }, [initial])
@@ -24,15 +25,14 @@ export default function Gym({ initial, startSession }: {
   const content = (() => {
     switch (view.kind) {
       case 'plans':
-        return <PlansHome onStart={startSession} onEdit={id => setView({ kind: 'plan', id })} onOpenPlanner={() => setView({ kind: 'weekly' })} />
+        return <PlansHome gymSessions={gymSessions} onEdit={id => setView({ kind: 'plan', id })} onOpenPlanner={() => setView({ kind: 'weekly' })} />
       case 'weekly':
         return <WeeklyPlanner onBack={() => setView({ kind: 'plans' })} />
       case 'library':
         return (
           <Library
+            {...gymSessions}
             onOpen={slug => setView({ kind: 'detail', slug })}
-            onStart={id => setView({ kind: 'session', id })}
-            onResume={id => setView({ kind: 'session', id })}
           />
         )
       case 'detail':
@@ -40,7 +40,7 @@ export default function Gym({ initial, startSession }: {
       case 'plan':
         return <PlanEditor id={view.id} onBack={() => setView({ kind: 'plans' })} />
       case 'session':
-        return <SessionRunner id={view.id} onDone={() => setView({ kind: 'plans' })} />
+        return <SessionRunner key={view.id} id={view.id} onDone={() => setView({ kind: 'plans' })} />
     }
   })()
 

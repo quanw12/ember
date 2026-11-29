@@ -1,27 +1,18 @@
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Session } from '../../db'
+import { db } from '../../db'
 import { MUSCLES, EQUIPMENT } from '../../data/exercises.seed'
-import { todayStr } from '../../db'
 import { exNames } from '../../lib/gym'
+import type { GymSessionActions } from '../../lib/gymSession'
 
 const eqLabel = (id: string): string => EQUIPMENT.find(e => e.id === id)?.label ?? id
 
-export default function Library({ onOpen, onStart, onResume }: {
+export default function Library({ onOpen, onStart, onResume, openSessions }: GymSessionActions & {
   onOpen: (slug: string) => void
-  onStart: (sessionId: number) => void
-  onResume: (sessionId: number) => void
 }) {
   const [q, setQ] = useState('')
   const [muscle, setMuscle] = useState<string | null>(null)
   const [equip, setEquip] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const openSession = useLiveQuery(async (): Promise<Session | undefined> => {
-    const all = await db.sessions.toArray()
-    return all.filter(s => s.endedAt === undefined).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0]
-  })
-
   const list = useLiveQuery(() => db.exercises.toArray())
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase()
@@ -32,31 +23,23 @@ export default function Library({ onOpen, onStart, onResume }: {
       .sort((a, b) => a.nameEn.localeCompare(b.nameEn, 'en'))
   }, [list, q, muscle, equip])
 
-  const startNew = async () => {
-    setBusy(true)
-    const session: Session = { date: todayStr(), startedAt: new Date(), name: 'Buổi tập tự do' }
-    const id = await db.sessions.add(session)
-    setBusy(false)
-    onStart(id)
-  }
-
   return (
     <>
       <div style={{ paddingTop: 22 }}>
         <div className="eyebrow">GYM</div>
         <h1 className="h">Thư viện bài tập.</h1>
-        {openSession && (
-          <div className="card row" style={{ marginTop: 12, borderColor: 'var(--red-deep)' }}>
+        {openSessions?.map(session => (
+          <div className="card row" key={session.id} style={{ marginTop: 12, borderColor: 'var(--red-deep)' }}>
             <div style={{ flex: 1 }}>
               <div className="card-title">Buổi tập đang dở</div>
-              <div className="meta">Bắt đầu lúc {openSession.startedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</div>
+              <div className="meta">{session.name} · {session.startedAt.toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</div>
             </div>
-            <button className="btn" style={{ width: 'auto', padding: '10px 16px' }} onClick={() => onResume(openSession.id!)}>Tiếp tục</button>
+            <button className="btn" style={{ width: 'auto', padding: '10px 16px' }} onClick={() => onResume(session.id!)}>Tiếp tục</button>
           </div>
+        ))}
+        {openSessions?.length === 0 && (
+          <button className="btn" style={{ marginTop: 12 }} onClick={() => onStart([], 'Buổi tập tự do')}>BẮT ĐẦU BUỔI TẬP MỚI</button>
         )}
-        <button className="btn" style={{ marginTop: 12 }} disabled={busy} onClick={startNew}>
-          {busy ? 'Đang tạo...' : 'BẮT ĐẦU BUỔI TẬP MỚI'}
-        </button>
       </div>
 
       <div className="card">
