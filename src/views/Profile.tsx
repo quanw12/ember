@@ -149,7 +149,7 @@ export default function ProfileView({ onUsersChanged }: { onUsersChanged: () => 
 
   return (
     <>
-      <div style={{ paddingTop: 22 }}>
+      <div className="page-heading">
         <div className="eyebrow">HỒ SƠ</div>
         <h1 className="h">Con số của bạn.</h1>
       </div>

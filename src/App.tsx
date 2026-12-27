@@ -6,7 +6,7 @@ import { importLibrary, LIB_REV } from './data/library-import'
 import { ensureTemplatesFor } from './data/routines.seed'
 import { tickReminder } from './lib/reminders'
 import { findOrStartGymSession, openGymSessions, type GymSessionActions } from './lib/gymSession'
-import { FlameIcon, DumbbellIcon, RouteIcon, TrendIcon, UserIcon, ChatIcon } from './components/icons'
+import { FlameIcon, DumbbellIcon, RouteIcon, TrendIcon, UserIcon } from './components/icons'
 import CoachChat from './components/CoachChat'
 import FirstRun from './views/FirstRun'
 import Onboarding from './views/Onboarding'
@@ -164,33 +164,30 @@ function AppShell({ onUsersChanged }: { onUsersChanged: () => void }) {
 
   return (
     <>
-      <main className="app" id="main-content">
-        <AppStatus busy={tracking} />
+      <main className="app app-shell" id="main-content">
+        <AppStatus busy={tracking} onOpenCoach={() => setCoachOpen(true)} />
         {gymError && <p role="alert" className="note">{gymError}</p>}
         <Suspense fallback={<Loading />}>
-          <section hidden={tab !== 'today'} aria-label="Hôm nay"><Today onGoGym={() => { setVisited(tabs => new Set([...tabs, 'gym'])); setTab('gym') }} gymSessions={gymSessions} onOpenPlanner={openPlanner} atlas={atlas} onOpenExercise={openExercise} /></section>
-          {visited.has('gym') && <section hidden={tab !== 'gym'} aria-label="Gym"><Gym initial={gymInit} gymSessions={gymSessions} /></section>}
-          {visited.has('run') && <section hidden={tab !== 'run'} aria-label="Chạy"><Run onTrackingChange={setTracking} /></section>}
-          {visited.has('progress') && <section hidden={tab !== 'progress'} aria-label="Tiến trình"><Progress /></section>}
-          {visited.has('profile') && <section hidden={tab !== 'profile'} aria-label="Hồ sơ"><ProfileView onUsersChanged={onUsersChanged} /></section>}
+          <section className="app-view" hidden={tab !== 'today'} aria-label="Hôm nay"><Today onGoGym={() => { setVisited(tabs => new Set([...tabs, 'gym'])); setTab('gym') }} gymSessions={gymSessions} onOpenPlanner={openPlanner} atlas={atlas} onOpenExercise={openExercise} /></section>
+          {visited.has('gym') && <section className="app-view" hidden={tab !== 'gym'} aria-label="Gym"><Gym initial={gymInit} gymSessions={gymSessions} /></section>}
+          {visited.has('run') && <section className="app-view" hidden={tab !== 'run'} aria-label="Chạy"><Run onTrackingChange={setTracking} /></section>}
+          {visited.has('progress') && <section className="app-view" hidden={tab !== 'progress'} aria-label="Tiến trình"><Progress /></section>}
+          {visited.has('profile') && <section className="app-view" hidden={tab !== 'profile'} aria-label="Hồ sơ"><ProfileView onUsersChanged={onUsersChanged} /></section>}
         </Suspense>
       </main>
-      <nav className="tabbar" aria-label="Điều hướng chính">
+      <nav className="tabbar" data-active-tab={tab} aria-label="Điều hướng chính">
         <div className="inner">
           {TABS.map(({ id, label, Icon }) => (
             <button key={id} type="button" className={`tab ${tab === id ? 'on' : ''}`} aria-current={tab === id ? 'page' : undefined}
               disabled={id === 'profile' && tracking} title={id === 'profile' && tracking ? 'Lưu buổi chạy trước khi đổi hồ sơ' : undefined}
               onClick={() => { setVisited(tabs => new Set([...tabs, id])); setTab(id); window.scrollTo({ top: 0, behavior: 'instant' }) }}>
-              <Icon className={undefined} />
-              {label}
+              <span className="tab-icon"><Icon /></span>
+              <span className="tab-label">{label}</span>
             </button>
           ))}
         </div>
       </nav>
       {coachOpen && <CoachChat onClose={() => setCoachOpen(false)} onOpenMuscle={openMuscle} />}
-      <button type="button" className="coach-fab" onClick={() => setCoachOpen(true)} aria-label="Mở Coach">
-        <ChatIcon />
-      </button>
     </>
   )
 }

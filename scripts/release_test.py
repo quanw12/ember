@@ -99,7 +99,48 @@ def run(engine, name):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{name}: overflow at {width}px'
         if width in [390, 1440]:
             page.screenshot(path=str(OUT / f'{name}-today-{width}.png'), full_page=True)
+    # Main screens remain mounted when switching tabs; active indicator and
+    # finite animations respect reduced motion in both browser engines.
+    for width in [320, 390, 768, 1440]:
+        page.set_viewport_size({'width': width, 'height': 900})
+        for label, tab in [('Gym','gym'), ('Chạy','run'), ('Tiến trình','progress'), ('Hồ sơ','profile'), ('Hôm nay','today')]:
+            nav(page, label)
+            expect(page.locator(f'section.app-view[aria-label="{label}"]')).to_be_visible()
+            expect(page.locator('.tabbar')).to_have_attribute('data-active-tab', tab)
+            expect(page.get_by_role('button', name=label, exact=True).filter(has=page.locator('.tab-icon'))).to_have_attribute('aria-current', 'page')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{name}: {label} overflow at {width}px'
+        assert page.locator('.coach-trigger').bounding_box()['width'] >= 44
     page.set_viewport_size({'width': 390, 'height': 844})
+    assert page.locator('.tabbar .inner').evaluate("el => getComputedStyle(el,'::before').transitionDuration") == '0s'
+    assert page.locator('.app-view:not([hidden])').evaluate("el => getComputedStyle(el).animationName") == 'none'
+    page.emulate_media(reduced_motion='no-preference')
+    nav(page, 'Chạy')
+    assert page.locator('.tabbar .inner').evaluate("el => getComputedStyle(el,'::before').transitionDuration") != '0s'
+    assert page.locator('.app-view:not([hidden])').evaluate("el => getComputedStyle(el).animationName") == 'view-fade'
+    progress = page.get_by_role('progressbar', name='Tiến độ kế hoạch C25K')
+    expect(progress).to_have_attribute('aria-valuenow', '0')
+    page.get_by_role('button', name='HOÀN THÀNH NGÀY NÀY', exact=True).click()
+    expect(progress).to_have_attribute('aria-valuenow', '1')
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.get_by_role('button', name='Đặt lại kế hoạch', exact=True).click()
+    expect(progress).to_have_attribute('aria-valuenow', '0')
+    trigger = page.get_by_role('button', name='Mở Coach')
+    trigger.focus()
+    trigger.click()
+    dialog = page.get_by_role('dialog', name='Chat với Coach của bạn')
+    expect(dialog).to_be_visible()
+    close = dialog.get_by_role('button', name='Đóng')
+    expect(close).to_be_focused()
+    page.keyboard.press('Shift+Tab')
+    expect(dialog.get_by_role('textbox', name='Nhắn cho Coach')).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(close).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(dialog).to_have_count(0)
+    expect(trigger).to_be_focused()
+    page.emulate_media(reduced_motion='reduce')
+    nav(page, 'Hôm nay')
+    print(f'PASS {name}: all main screens at 320–1440, active nav, reduced motion, C25K feedback and Coach keyboard focus')
     gym_action = page.get_by_role('button', name='BẮT ĐẦU TẬP', exact=True)
     expect(gym_action).to_be_visible()
     assert gym_action.bounding_box()['y'] < page.locator('.week-overview').bounding_box()['y']

@@ -37,7 +37,7 @@ export default function Library({ onOpen, onStart, onResume, openSessions }: Gym
 
   return (
     <>
-      <div style={{ paddingTop: 22 }}>
+      <div className="page-heading">
         <div className="eyebrow">GYM</div>
         <h1 className="h">Thư viện bài tập.</h1>
         {openSessions?.map(session => (
@@ -54,18 +54,21 @@ export default function Library({ onOpen, onStart, onResume, openSessions }: Gym
         )}
       </div>
 
-      <div className="card">
-        <input type="text" placeholder="Tìm bài tập…" value={q} onChange={e => { setQ(e.target.value); setPage(0) }} aria-label="Tìm bài tập" />
-        <div className="seg" style={{ marginTop: 10 }}>
-          <button type="button" className={muscle === null ? 'on' : ''} onClick={() => { setMuscle(null); setPage(0) }}>Tất cả</button>
+      <div className="card library-filters">
+        <div className="search-field"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 5 5" strokeLinecap="round" /></svg>
+        <input type="search" placeholder="Tìm bài tập…" value={q} onChange={e => { setQ(e.target.value); setPage(0) }} aria-label="Tìm bài tập" /></div>
+        <div className="filter-label">Nhóm cơ</div>
+        <div className="seg filter-chips" role="group" aria-label="Lọc nhóm cơ">
+          <button type="button" className={muscle === null ? 'on' : ''} aria-pressed={muscle === null} onClick={() => { setMuscle(null); setPage(0) }}>Tất cả</button>
           {MUSCLES.map(m => (
-            <button key={m.id} type="button" className={muscle === m.id ? 'on' : ''} onClick={() => { setMuscle(m.id); setPage(0) }}>{m.label}</button>
+            <button key={m.id} type="button" className={muscle === m.id ? 'on' : ''} aria-pressed={muscle === m.id} onClick={() => { setMuscle(m.id); setPage(0) }}>{m.label}</button>
           ))}
         </div>
-        <div className="seg" style={{ marginTop: 8 }}>
-          <button type="button" className={equip === null ? 'on' : ''} onClick={() => { setEquip(null); setPage(0) }}>Mọi dụng cụ</button>
+        <div className="filter-label">Dụng cụ</div>
+        <div className="seg filter-chips" role="group" aria-label="Lọc dụng cụ">
+          <button type="button" className={equip === null ? 'on' : ''} aria-pressed={equip === null} onClick={() => { setEquip(null); setPage(0) }}>Mọi dụng cụ</button>
           {EQUIPMENT.map(e => (
-            <button key={e.id} type="button" className={equip === e.id ? 'on' : ''} onClick={() => { setEquip(e.id); setPage(0) }}>{e.label}</button>
+            <button key={e.id} type="button" className={equip === e.id ? 'on' : ''} aria-pressed={equip === e.id} onClick={() => { setEquip(e.id); setPage(0) }}>{e.label}</button>
           ))}
         </div>
       </div>
@@ -79,15 +82,16 @@ export default function Library({ onOpen, onStart, onResume, openSessions }: Gym
         {results.map(ex => {
           const names = exNames(ex)
           return (
-            <button key={ex.slug} type="button" className="kv" style={{ width: '100%', background: 'none', border: 'none', borderBottom: '1px solid var(--line)', cursor: 'pointer', textAlign: 'left' }}
+            <button key={ex.slug} type="button" className="kv exercise-row"
               onClick={() => onOpen(ex.slug)}>
-              <b style={{ display: 'block' }}>{names.en}{ex.custom ? ' · của bạn' : ''}</b>
-              <span>{names.vi !== names.en ? `${names.vi} · ` : ''}{MUSCLES.find(m => m.id === ex.muscle)?.label ?? ex.muscle} · {eqLabel(ex.equipment)}</span>
+              <div className="exercise-copy"><b>{names.en}{ex.custom ? ' · của bạn' : ''}</b>
+                <span>{names.vi !== names.en ? `${names.vi} · ` : ''}{MUSCLES.find(m => m.id === ex.muscle)?.label ?? ex.muscle} · {eqLabel(ex.equipment)}</span></div>
+              <span className="exercise-arrow" aria-hidden="true">›</span>
             </button>
           )
         })}
         {pageCount > 1 && (
-          <nav className="row" aria-label="Phân trang bài tập" style={{ padding: 12, justifyContent: 'space-between' }}>
+          <nav className="row library-pagination" aria-label="Phân trang bài tập" style={{ padding: 12, justifyContent: 'space-between' }}>
             <button type="button" className="chip" disabled={visiblePage === 0} onClick={() => navigate(visiblePage - 1)}>Trang trước</button>
             <span className="meta">Trang {visiblePage + 1}/{pageCount}</span>
             <button type="button" className="chip" disabled={visiblePage === pageCount - 1} onClick={() => navigate(visiblePage + 1)}>Trang sau</button>

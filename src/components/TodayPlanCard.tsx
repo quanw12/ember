@@ -24,8 +24,8 @@ export default function TodayPlanCard({ openSessions, onStart, onResume, onGoPla
   if (open?.id != null) {
     const id = open.id
     return (
-      <div className="card">
-        <div className="eyebrow">GYM · BUỔI ĐANG DỞ</div>
+      <div className="card today-plan">
+        <div className="plan-kicker"><DumbbellIcon /><div className="eyebrow">GYM · BUỔI ĐANG DỞ</div></div>
         <h2 className="h" style={{ marginTop: 4 }}>{open.name}</h2>
         <button className="btn" style={{ marginTop: 12 }} onClick={() => onResume(id)}>TIẾP TỤC BUỔI TẬP</button>
       </div>
@@ -33,11 +33,11 @@ export default function TodayPlanCard({ openSessions, onStart, onResume, onGoPla
   }
 
   return (
-    <div className="card">
-      <div className="eyebrow">
+    <div className="card today-plan">
+      <div className="plan-kicker"><DumbbellIcon /><div className="eyebrow">
         GYM · {weekdayShort(weekday).toUpperCase()}
         {active ? ` · ${active.name.toUpperCase()}` : ''}
-      </div>
+      </div></div>
       {slugs.length > 0 ? (
         <>
           <h2 className="h" style={{ marginTop: 4 }}>Hôm nay: {slugs.length} bài</h2>

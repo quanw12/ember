@@ -29,6 +29,8 @@ export default function CoachChat({ onClose, onOpenMuscle }: {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
   const greeted = useRef(false)
 
   // Chào khi đã nạp đủ context (chỉ 1 lần).
@@ -53,8 +55,28 @@ export default function CoachChat({ onClose, onOpenMuscle }: {
   }, [ctx])
 
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
   }, [msgs])
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    closeRef.current?.focus()
+    return () => {
+      document.body.style.overflow = previousOverflow
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
+
+  const trapKeys = (event: React.KeyboardEvent) => {
+    if (event.key === 'Escape') { event.stopPropagation(); onClose(); return }
+    if (event.key !== 'Tab') return
+    const focusable = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [href], [tabindex="0"]') ?? [])
+    const first = focusable[0], last = focusable.at(-1)
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+  }
 
   const lastChips = [...msgs].reverse().find(m => m.chips)?.chips ?? []
 
@@ -97,18 +119,18 @@ export default function CoachChat({ onClose, onOpenMuscle }: {
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(6,6,8,.75)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }} onClick={onClose}>
-      <div className="coach-panel" onClick={e => e.stopPropagation()}>
+    <div className="coach-backdrop" onClick={onClose}>
+      <div className="coach-panel" role="dialog" aria-modal="true" aria-labelledby="coach-title" ref={panelRef} onKeyDown={trapKeys} onClick={e => e.stopPropagation()}>
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
           <div>
             <div className="eyebrow">EMBER COACH</div>
-            <h2 className="h">Chat với Coach của bạn</h2>
+            <h2 className="h" id="coach-title">Chat với Coach của bạn</h2>
           </div>
-          <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-2)', cursor: 'pointer', fontSize: 22 }} aria-label="Đóng">×</button>
+          <button type="button" ref={closeRef} className="coach-close" onClick={onClose} aria-label="Đóng">×</button>
         </div>
         <div className="meta" style={{ marginBottom: 10 }}>Offline 100% — chạy ngay trên máy bạn, không gửi dữ liệu đi đâu.</div>
 
-        <div className="coach-msgs" ref={listRef}>
+        <div className="coach-msgs" role="log" aria-label="Tin nhắn Coach" ref={listRef}>
           {msgs.map(m => (
             <div key={m.id} className={`coach-msg ${m.from}`}>
               {m.text}

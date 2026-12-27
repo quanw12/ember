@@ -112,7 +112,9 @@ function WeightChart({ weights }: { weights: { date: string; kg: number }[] }) {
           <title>{w.date} — {w.kg} kg</title>
         </circle>
       ))}
-      <path d={line(trend)} fill="none" stroke="var(--red)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      <defs><linearGradient id="weight-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--red-soft)" stopOpacity=".22" /><stop offset="100%" stopColor="var(--red-soft)" stopOpacity="0" /></linearGradient></defs>
+      <path d={`${line(trend)} L${W - PADX},${H - PADY} L${PADX},${H - PADY} Z`} fill="url(#weight-area)" />
+      <path className="chart-trend" pathLength="1" d={line(trend)} fill="none" stroke="var(--red-soft)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
       <text x={PADX} y={H - 3} fontSize="9" fill="var(--text-3)">{weights[0].date.slice(5)}</text>
       <text x={W - PADX} y={H - 3} textAnchor="end" fontSize="9" fill="var(--text-3)">{weights[weights.length - 1].date.slice(5)}</text>
     </svg>
@@ -211,7 +213,7 @@ export default function Progress() {
 
   return (
     <>
-      <div style={{ paddingTop: 22 }}>
+      <div className="page-heading">
         <div className="eyebrow">TIẾN TRÌNH</div>
         <h1 className="h">Con số đang đi đúng hướng chưa?</h1>
       </div>
@@ -220,7 +222,7 @@ export default function Progress() {
         <div className="eyebrow">GHI NHANH HÔM NAY</div>
         <div className="grid2" style={{ marginTop: 4 }}>
           <div>
-            <label className="f" htmlFor="pw">Cân nặng (kg)</label>
+            <label className="f" htmlFor="pw">Cân nặng ({unit})</label>
             <input id="pw" type="number" inputMode="decimal" step="0.1" placeholder={trend ? toDisplayW(trend, unit).toFixed(1) : '60'} value={weight} onChange={e => setWeight(e.target.value)} />
           </div>
           <div>
@@ -231,7 +233,7 @@ export default function Progress() {
         <button className="btn ghost" style={{ marginTop: 12 }} onClick={saveLog}>{saved ? 'Đã lưu ✓' : 'Lưu'}</button>
       </div>
 
-      <div className="card">
+      <div className="card weight-card">
         <div className="eyebrow">CÂN NẶNG — 30 LẦN GẦN NHẤT</div>
         <div className="kv" style={{ borderTop: 'none' }}>
           <b>Trung bình trượt 7 ngày</b>

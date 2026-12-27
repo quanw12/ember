@@ -308,16 +308,17 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
 
   return (
     <>
-      <div style={{ paddingTop: 18 }}>
+      <div className="page-heading run-tracking-heading">
         <button type="button" disabled={saving} onClick={exit} style={{ background: 'none', border: 'none', color: 'var(--text-2)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Thoát</button>
         <h1 className="h">Đang chạy {status === 'paused' ? '(tạm dừng)' : ''}</h1>
+        <span className={`run-status ${status}`}><i />{status === 'paused' ? 'Đã tạm dừng' : 'Đang ghi lộ trình'}</span>
       </div>
 
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <div ref={mapDivRef} style={{ height: 210, background: 'var(--bg-1)' }} aria-label="Bản đồ lộ trình đang chạy" />
       </div>
 
-      <div className="card">
+      <div className="card live-run-metrics">
         <div className="grid2">
           <div>
             <div className="eyebrow">QUÃNG ĐƯỜNG</div>
@@ -336,10 +337,10 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
         {gpsError && <div className="note" style={{ color: 'var(--red-soft)' }}>{gpsError}</div>}
       </div>
 
-      <button className="btn ghost" style={{ marginTop: 14 }} disabled={saving} onClick={togglePause}>
+      <div className="run-control-row"><button className="btn ghost" disabled={saving} onClick={togglePause}>
         {status === 'running' ? 'TẠM DỪNG' : 'TIẾP TỤC'}
       </button>
-      <button className="btn" style={{ marginTop: 10 }} disabled={saving} onClick={finish}>{saving ? 'ĐANG LƯU…' : 'KẾT THÚC & LƯU'}</button>
+      <button className="btn" disabled={saving} onClick={finish}>{saving ? 'ĐANG LƯU…' : 'KẾT THÚC & LƯU'}</button></div>
       <p className="note">Bản nháp được lưu mỗi 5 giây. Bạn có thể đổi tab; hãy kết thúc buổi chạy trước khi đổi hồ sơ.</p>
       <p className="note">Giữ màn hình bật khi chạy — iOS tạm dừng web khi khóa máy (giới hạn của PWA; app sẽ yêu cầu giữ màn hình bật khi có hỗ trợ).</p>
     </>
