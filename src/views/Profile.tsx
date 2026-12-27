@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, todayStr, listSlots, getActiveSlot, setActiveSlot, activateSlotDb, createSlot, renameSlot, deleteSlot } from '../db'
+import { db, getDatabase, assertActiveDatabase, todayStr, listSlots, getActiveSlot, setActiveSlot, activateSlotDb, createSlot, renameSlot, deleteSlot } from '../db'
 import { ACTIVITY_OPTIONS, GOAL_OPTIONS, macroPlan, fmtWeeks, cycleInfo, PHASE_LABEL, toDisplayW, type Unit } from '../lib/calc'
 import { exportIcs } from '../lib/calendar'
 import type { ReminderCfg } from '../lib/reminders'
@@ -46,7 +46,7 @@ export default function ProfileView({ onUsersChanged }: { onUsersChanged: () => 
     setBackupMessage('')
     try {
       const slot = getActiveSlot()
-      const contents = await exportBackup()
+      const contents = await exportBackup(getDatabase())
       const filename = `ember-${(slot?.name ?? 'ho-so').toLowerCase().replace(/[^a-z0-9]+/gi, '-')}-${todayStr()}.json`
       if (Capacitor.isNativePlatform()) {
         const file = await Filesystem.writeFile({ path: filename, data: contents, directory: Directory.Cache, encoding: Encoding.UTF8 })
@@ -72,13 +72,15 @@ export default function ProfileView({ onUsersChanged }: { onUsersChanged: () => 
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
+    const source = getDatabase()
     setBackupBusy(true)
     setBackupMessage('')
     try {
       if (file.size > 50 * 1024 * 1024) throw new Error('File vượt quá 50 MB. Hãy liên hệ hỗ trợ để khôi phục backup lớn.')
       const backup = parseBackup(await file.text())
+      assertActiveDatabase(source)
       if (!window.confirm(`Thay thế dữ liệu hồ sơ đang mở bằng backup này? Ảnh và nhật ký hiện tại sẽ được thay thế. Hãy xuất backup hiện tại trước.`)) return
-      await restoreBackup(backup)
+      await restoreBackup(backup, source)
       onUsersChanged()
     } catch (error) { setBackupMessage(error instanceof Error ? error.message : 'Không thể khôi phục backup. Dữ liệu hiện tại được giữ nguyên.') }
     finally { setBackupBusy(false) }
@@ -115,7 +117,15 @@ export default function ProfileView({ onUsersChanged }: { onUsersChanged: () => 
     const f = e.target.files?.[0]
     e.target.value = ''
     if (!f) return
-    await db.profile.update(1, { targetPhoto: await compressImage(f) })
+    const source = getDatabase()
+    setBackupMessage('')
+    try {
+      const targetPhoto = await compressImage(f)
+      assertActiveDatabase(source)
+      await source.profile.update(1, { targetPhoto })
+    } catch (error) {
+      setBackupMessage(error instanceof Error ? error.message : 'Không thể lưu ảnh mục tiêu.')
+    }
   }
 
   const removeTargetPhoto = async () => {
@@ -264,7 +274,7 @@ export default function ProfileView({ onUsersChanged }: { onUsersChanged: () => 
       <div className="card">
         <div className="eyebrow">DỮ LIỆU — CỦA BẠN, TRÊN MÁY BẠN</div>
         <p className="note">EMBER {__APP_VERSION__} · PWA</p>
-        <div className="meta" style={{ marginTop: 6 }}>EMBER không có tài khoản, không server. Backup là file JSON do bạn giữ.</div>
+        <div className="meta" style={{ marginTop: 6 }}>EMBER lưu dữ liệu trên máy. Tài khoản và máy chủ riêng là tuỳ chọn; bạn có thể giữ backup JSON mà không cần đăng nhập.</div>
         <button className="btn ghost" style={{ marginTop: 12 }} disabled={backupBusy} onClick={exportJson}>{backupBusy ? 'Đang xử lý…' : 'Xuất backup JSON'}</button>
         <label className="btn ghost backup-import" aria-disabled={backupBusy}>
           Khôi phục từ backup JSON

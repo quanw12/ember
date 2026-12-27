@@ -25,8 +25,8 @@ MOCK_GPS = """() => {
   document.addEventListener('click', e => window.__clicks.push(e.target.closest('button')?.textContent || e.target.tagName), true);
   window.addEventListener('unhandledrejection', e => window.__rejections.push(String(e.reason)));
   Object.defineProperty(navigator, 'geolocation', { value: {
-    watchPosition: callback => { window.__gps = callback; return 1 },
-    clearWatch: () => { window.__gps = null }
+    watchPosition: callback => { window.__gps = callback; window.__gpsStarts = (window.__gpsStarts || 0) + 1; return window.__gpsStarts },
+    clearWatch: () => { window.__staleGps = window.__gps; window.__gps = null }
   }});
 }"""
 
@@ -55,7 +55,7 @@ def origin_offline(offline):
 
 
 def run(engine, name):
-    browser = engine.launch(headless=True)
+    browser = engine.launch(headless=True, executable_path=(os.environ.get('EMBER_CHROMIUM_EXECUTABLE') or None) if name == 'chromium' else None)
     context = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=1,
                                   reduced_motion='reduce', timezone_id='Asia/Ho_Chi_Minh')
     context.add_init_script('(' + MOCK_GPS + ')()')
@@ -148,12 +148,20 @@ def run(engine, name):
     gps(page, 10.77, stamp)
     gps(page, 10.7703, stamp + 10000)
     page.get_by_role('button', name='TẠM DỪNG', exact=True).click()
-    gps(page, 10.79, stamp + 20000)
+    assert page.evaluate('window.__gps === null'), 'paused run kept high-accuracy GPS running'
+    page.evaluate("""stamp => window.__staleGps({ timestamp: stamp, coords: {
+      latitude: 10.79, longitude: 106.7, accuracy: 5
+    } })""", stamp + 20000)
     nav(page, 'Hôm nay')
     expect(page.locator('.tab').filter(has_text='Hồ sơ')).to_be_disabled()
     nav(page, 'Chạy')
     expect(page.get_by_role('button', name='TIẾP TỤC', exact=True)).to_be_visible()
+    started = page.evaluate('window.__gpsStarts')
     page.get_by_role('button', name='TIẾP TỤC', exact=True).click()
+    assert page.evaluate('window.__gpsStarts') == started + 1, 'GPS watch did not restart'
+    page.evaluate("""stamp => window.__staleGps({ timestamp: stamp, coords: {
+      latitude: 12.0, longitude: 106.7, accuracy: 5
+    } })""", stamp + 29000)
     gps(page, 10.79, stamp + 30000)
     gps(page, 10.7903, stamp + 40000)
     route = page.locator('[aria-label="Bản đồ lộ trình đang chạy"] .leaflet-overlay-pane path[fill="none"]')
@@ -176,6 +184,7 @@ def run(engine, name):
     nav(page, 'Chạy')
     page.get_by_role('button', name='Khôi phục buổi chạy', exact=True).click()
     expect(page.get_by_role('button', name='TIẾP TỤC', exact=True)).to_be_visible()
+    assert page.evaluate('window.__gpsStarts === undefined'), 'restored paused draft started GPS before resume'
     page.get_by_role('button', name='KẾT THÚC & LƯU', exact=True).click()
     expect(page.get_by_role('button', name='BẮT ĐẦU CHẠY', exact=True)).to_be_visible()
     saved = json.loads(export(page))['tables']

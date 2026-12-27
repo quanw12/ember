@@ -1,4 +1,4 @@
-import { getDatabase } from '../db'
+import { assertActiveDatabase, getDatabase, type EmberDB } from '../db'
 import { isRunDraft } from './runDraft'
 import { imageBytes } from './image'
 
@@ -106,8 +106,8 @@ function validateRow(table: string, row: Row): void {
   if (table === 'routines') assert(typeof row.name === 'string' && Array.isArray(row.days) && row.days.every(d => record(d) && Number.isInteger(d.weekday) && Number(d.weekday) >= 1 && Number(d.weekday) <= 7 && strings(d.slugs)))
 }
 
-export async function exportBackup(): Promise<string> {
-  const source = getDatabase()
+export async function exportBackup(source: EmberDB = getDatabase()): Promise<string> {
+  assertActiveDatabase(source)
   // Read a consistent snapshot before encoding blobs outside the IDB transaction.
   const snapshot = await source.transaction('r', source.tables, async () => Object.fromEntries(await Promise.all(source.tables.map(async t => [t.name, await t.toArray()]))))
   return JSON.stringify({ format: 'ember-backup', version: 1, exportedAt: new Date().toISOString(), tables: await encode(snapshot) })
@@ -139,14 +139,16 @@ export function parseBackup(text: string): Backup {
 }
 
 /** All validation happens before this atomic replace. Any write failure rolls back. */
-export async function restoreBackup(backup: Backup): Promise<void> {
-  const source = getDatabase()
+export async function restoreBackup(backup: Backup, source: EmberDB = getDatabase()): Promise<void> {
+  assertActiveDatabase(source)
   // Normalize legacy Blob images before opening a transaction (async Blob reads
   // inside a transaction could let Safari auto-commit it).
   const tables = { ...backup.tables }
   tables.profile = await Promise.all(tables.profile.map(async row => row.targetPhoto instanceof Blob ? { ...row, targetPhoto: await imageBytes(row.targetPhoto) } : row))
   tables.photos = await Promise.all(tables.photos.map(async row => row.blob instanceof Blob ? { ...row, blob: await imageBytes(row.blob) } : row))
+  assertActiveDatabase(source)
   await source.transaction('rw', source.tables, async () => {
+    assertActiveDatabase(source)
     for (const table of source.tables) {
       await table.clear()
       if (tables[table.name]?.length) await table.bulkPut(tables[table.name])

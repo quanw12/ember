@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   accounts, applyBackendUrl, clearSavedBackendUrl, envBackendUrl, isLoopbackUrl, isPrivateLanUrl,
   resolveBackendUrl, savedBackendUrl, isAccountProfile, openAccountProfile
 } from '../lib/accounts'
 import { exportBackup, parseBackup, restoreBackup } from '../lib/backup'
+import { assertActiveDatabase, getDatabase } from '../db'
 import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
 
@@ -24,6 +25,7 @@ export default function AccountPanel({ onChanged }: { onChanged: () => void }) {
   const [revision, setRevision] = useState(0)
   const [server, setServer] = useState<ServerState>(initialServerState)
   const [busy, setBusy] = useState(false), [message, setMessage] = useState('')
+  const actionInProgress = useRef(false)
   const [google, setGoogle] = useState(false)
   const activeUrl = resolveBackendUrl()
   useEffect(() => accounts.authStore.onChange(() => setUser(accounts.authStore.record)), [])
@@ -45,11 +47,14 @@ export default function AccountPanel({ onChanged }: { onChanged: () => void }) {
   }, [revision])
 
   const perform = async (action: () => Promise<void>) => {
+    if (actionInProgress.current) return
+    actionInProgress.current = true
     setBusy(true); setMessage('')
-    try { await action() } catch { setMessage('Thao tác chưa thành công. Kiểm tra kết nối, thông tin đăng nhập hoặc cấu hình máy chủ.') }
-    finally { setBusy(false) }
+    try { await action() } catch { setMessage('Thao tác chưa thành công. Kiểm tra hồ sơ đang dùng, kết nối hoặc cấu hình máy chủ.') }
+    finally { actionInProgress.current = false; setBusy(false) }
   }
   const saveUrl = () => {
+    if (actionInProgress.current) return
     setMessage('')
     try {
       const url = applyBackendUrl(draft)
@@ -60,6 +65,7 @@ export default function AccountPanel({ onChanged }: { onChanged: () => void }) {
     }
   }
   const resetUrl = () => {
+    if (actionInProgress.current) return
     clearSavedBackendUrl()
     setDraft(resolveBackendUrl() ?? '')
     setUser(accounts.authStore.record)
@@ -72,22 +78,35 @@ export default function AccountPanel({ onChanged }: { onChanged: () => void }) {
     setPassword(''); openAccountProfile(); onChanged()
   })
   const sync = (restore: boolean) => perform(async () => {
+    const source = getDatabase()
+    const url = accounts.baseURL
+    const userId = accounts.authStore.record?.id
+    const assertContext = () => {
+      assertActiveDatabase(source)
+      if (!userId || accounts.baseURL !== url || accounts.authStore.record?.id !== userId || !isAccountProfile()) {
+        throw new Error('Tài khoản hoặc máy chủ đã thay đổi.')
+      }
+    }
+    assertContext()
     await accounts.collection('users').authRefresh()
-    if (!isAccountProfile()) throw new Error('Wrong local profile')
-    const userId = accounts.authStore.record!.id
+    assertContext()
     const rows = await accounts.collection('snapshots').getList(1, 1, { filter: accounts.filter('owner = {:owner}', { owner: userId }) })
+    assertContext()
     const row = rows.items[0]
     if (restore) {
       if (!row) { setMessage('Chưa có bản sao trên máy chủ.'); return }
       const token = await accounts.files.getToken()
+      assertContext()
       const response = await fetch(accounts.files.getURL(row, row.backup, { token }))
       if (!response.ok) throw new Error('Download failed')
       const backup = parseBackup(await response.text())
+      assertContext()
       if (!confirm('Thay thế dữ liệu hồ sơ tài khoản trên máy này bằng bản sao máy chủ? Hãy xuất backup trước nếu cần.')) return
-      await restoreBackup(backup); onChanged()
+      await restoreBackup(backup, source); onChanged()
     } else {
       if (row && !confirm('Thay thế bản sao đang có trên máy chủ bằng dữ liệu thiết bị này?')) return
-      const json = await exportBackup()
+      const json = await exportBackup(source)
+      assertContext()
       const file = new File([json], 'ember-backup.json', { type: 'application/json' })
       if (file.size > 50 * 1024 * 1024) throw new Error('Backup exceeds 50 MB')
       if (row) await accounts.collection('snapshots').update(row.id, { backup: file })
@@ -108,9 +127,9 @@ export default function AccountPanel({ onChanged }: { onChanged: () => void }) {
     {server === 'checking' && <p className="note">Đang kiểm tra máy chủ…</p>}
     {httpOutsideLan && <p className="note">Địa chỉ HTTP công khai dễ bị điện thoại chặn. Ngoài mạng nhà hãy dùng https://.</p>}
     <label className="f" htmlFor="backend-url">Địa chỉ máy chủ</label>
-    <input id="backend-url" type="url" inputMode="url" autoComplete="off" placeholder="https://may-chu-cua-ban" value={draft} onChange={e => setDraft(e.target.value)} />
-    <button type="button" className="btn" style={{ marginTop: 12 }} onClick={saveUrl}>Lưu địa chỉ máy chủ</button>
-    {savedBackendUrl() && <button type="button" className="btn ghost" onClick={resetUrl}>{envBackendUrl() ? 'Dùng lại địa chỉ gắn lúc build' : 'Xoá địa chỉ đã lưu'}</button>}
+    <input id="backend-url" type="url" inputMode="url" autoComplete="off" placeholder="https://may-chu-cua-ban" value={draft} disabled={busy} onChange={e => setDraft(e.target.value)} />
+    <button type="button" className="btn" style={{ marginTop: 12 }} disabled={busy} onClick={saveUrl}>Lưu địa chỉ máy chủ</button>
+    {savedBackendUrl() && <button type="button" className="btn ghost" disabled={busy} onClick={resetUrl}>{envBackendUrl() ? 'Dùng lại địa chỉ gắn lúc build' : 'Xoá địa chỉ đã lưu'}</button>}
     {showLogin && <>
       {user ? <>
         <p className="meta">Đã đăng nhập: {String(user.email)}</p>

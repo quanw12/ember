@@ -28,6 +28,7 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
   const drawFrame = useRef<number | null>(null)
   const meRef = useRef<L.CircleMarker | null>(null)
   const watchIdRef = useRef<number | null>(null)
+  const watchGenerationRef = useRef(0)
   const wakeLockRef = useRef<WakeLockSentinel | null>(null)
   const wakeRequestRef = useRef(0)
   const source = useRef(getDatabase()).current
@@ -161,13 +162,16 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
   }
 
   const startWatch = () => {
-    if (!('geolocation' in navigator)) {
+    if (watchIdRef.current != null || statusRef.current !== 'running' || finishedRef.current) return
+    if (!navigator.geolocation) {
       setGpsError('Thiết bị không có GPS/geolocation.')
       return
     }
+    const generation = ++watchGenerationRef.current
     watchIdRef.current = navigator.geolocation.watchPosition(
-      handleFix,
+      pos => { if (generation === watchGenerationRef.current) handleFix(pos) },
       err => {
+        if (generation !== watchGenerationRef.current || statusRef.current !== 'running') return
         setGpsError(
           err.code === err.PERMISSION_DENIED
             ? 'Chưa cấp quyền vị trí — mở Cài đặt > Safari/EMBER > Vị trí để bật.'
@@ -179,6 +183,7 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
   }
 
   const stopWatch = () => {
+    ++watchGenerationRef.current
     if (watchIdRef.current != null) {
       navigator.geolocation.clearWatch(watchIdRef.current)
       watchIdRef.current = null
@@ -186,8 +191,10 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
   }
 
   useEffect(() => {
-    void requestWakeLock()
-    startWatch()
+    if (statusRef.current === 'running') {
+      void requestWakeLock()
+      startWatch()
+    }
     const onVis = () => {
       if (document.visibilityState === 'visible' && statusRef.current === 'running') void requestWakeLock()
     }
@@ -203,6 +210,7 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
   }, [])
 
   const togglePause = () => {
+    if (saving || finishedRef.current) return
     updateElapsed()
     const next: Status = statusRef.current === 'running' ? 'paused' : 'running'
     elapsedBaseRef.current = elapsedRef.current
@@ -210,13 +218,20 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
     statusRef.current = next
     lastPtRef.current = null
     setStatus(next)
-    if (next === 'running') void requestWakeLock()
-    else void wakeLockRef.current?.release().catch(() => {})
+    if (next === 'running') {
+      void requestWakeLock()
+      startWatch()
+    } else {
+      stopWatch()
+      ++wakeRequestRef.current
+      void wakeLockRef.current?.release().catch(() => {})
+      wakeLockRef.current = null
+    }
     checkpoint()
   }
 
   const finish = async () => {
-    if (saving) return
+    if (saving || finishedRef.current) return
     const keep = pointsRef.current.length >= 2 && distRef.current >= 0.02
     if (!keep && !window.confirm('Chưa đủ dữ liệu buổi chạy (quá ngắn). Kết thúc và bỏ đi?')) return
     updateElapsed()
@@ -224,6 +239,10 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
     setStatus('paused')
     setSaving(true)
     finishedRef.current = true
+    stopWatch()
+    ++wakeRequestRef.current
+    void wakeLockRef.current?.release().catch(() => {})
+    wakeLockRef.current = null
     try {
       await draftWrites.current
       await source.transaction('rw', source.runs, source.settings, async () => {
@@ -241,8 +260,6 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
         }
         await source.settings.delete(RUN_DRAFT_KEY)
       })
-      stopWatch()
-      void wakeLockRef.current?.release().catch(() => {})
       onSaved()
     } catch {
       finishedRef.current = false
@@ -251,14 +268,23 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
   }
 
   const exit = async () => {
+    if (saving || finishedRef.current) return
     if (pointsRef.current.length > 0 && !window.confirm('Rời khỏi màn hình sẽ mất buổi chạy CHƯA LƯU. Kết thúc để lưu. Vẫn rời đi?')) return
     finishedRef.current = true
-    await draftWrites.current
-    try { await source.settings.delete(RUN_DRAFT_KEY) }
-    catch { finishedRef.current = false; setGpsError('Chưa bỏ được bản nháp. Thử lại.'); return }
     stopWatch()
+    ++wakeRequestRef.current
     void wakeLockRef.current?.release().catch(() => {})
     wakeLockRef.current = null
+    setSaving(true)
+    await draftWrites.current
+    try { await source.settings.delete(RUN_DRAFT_KEY) }
+    catch {
+      finishedRef.current = false
+      setSaving(false)
+      if (statusRef.current === 'running') { startWatch(); void requestWakeLock() }
+      setGpsError('Chưa bỏ được bản nháp. Thử lại.')
+      return
+    }
     onSaved()
   }
 
@@ -283,7 +309,7 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
   return (
     <>
       <div style={{ paddingTop: 18 }}>
-        <button type="button" onClick={exit} style={{ background: 'none', border: 'none', color: 'var(--text-2)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Thoát</button>
+        <button type="button" disabled={saving} onClick={exit} style={{ background: 'none', border: 'none', color: 'var(--text-2)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Thoát</button>
         <h1 className="h">Đang chạy {status === 'paused' ? '(tạm dừng)' : ''}</h1>
       </div>
 
@@ -306,7 +332,7 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
           <div className="kv" style={{ borderTop: 'none' }}><b>Pace TB</b><span className="ringnum">{fmtPace(avgPace)}/km</span></div>
           <div className="kv" style={{ borderTop: 'none' }}><b>Pace hiện tại</b><span className="ringnum">{fmtPace(currentPaceSecPerKm)}/km</span></div>
         </div>
-        {fixCount < 3 && !gpsError && <div className="note">Đang bắt GPS… ra chỗ thoáng trời để tín hiệu ổn hơn.</div>}
+        {status === 'running' && fixCount < 3 && !gpsError && <div className="note">Đang bắt GPS… ra chỗ thoáng trời để tín hiệu ổn hơn.</div>}
         {gpsError && <div className="note" style={{ color: 'var(--red-soft)' }}>{gpsError}</div>}
       </div>
 
@@ -315,7 +341,7 @@ export default function RunTracker({ onSaved, initialDraft }: { onSaved: () => v
       </button>
       <button className="btn" style={{ marginTop: 10 }} disabled={saving} onClick={finish}>{saving ? 'ĐANG LƯU…' : 'KẾT THÚC & LƯU'}</button>
       <p className="note">Bản nháp được lưu mỗi 5 giây. Bạn có thể đổi tab; hãy kết thúc buổi chạy trước khi đổi hồ sơ.</p>
-      <p className="note">Giữ màn hình bật khi chạy — iOS tạm dừng web khi khóa máy (giới hạn của PWA, wake lock đã tự bật).</p>
+      <p className="note">Giữ màn hình bật khi chạy — iOS tạm dừng web khi khóa máy (giới hạn của PWA; app sẽ yêu cầu giữ màn hình bật khi có hỗ trợ).</p>
     </>
   )
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, todayStr, movingAvg, type Photo } from '../db'
+import { db, getDatabase, assertActiveDatabase, todayStr, movingAvg, type Photo } from '../db'
 import { macroPlan, GOAL_OPTIONS, fmtWeeks, cycleInfo, PHASE_LABEL, toDisplayW, fromDisplayW, type Unit } from '../lib/calc'
 import { compressImage, imageBlob } from '../lib/image'
 import { useToday } from '../lib/useToday'
@@ -9,6 +9,7 @@ function PhotosCard() {
   const photos = useLiveQuery(() => db.photos.orderBy('date').reverse().toArray()) as Photo[] | undefined
   const [sel, setSel] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
+  const [photoError, setPhotoError] = useState('')
 
   const urls = useMemo(() => {
     const m = new Map<number, string>()
@@ -21,10 +22,15 @@ function PhotosCard() {
     const f = e.target.files?.[0]
     e.target.value = ''
     if (!f) return
+    const source = getDatabase()
     setBusy(true)
+    setPhotoError('')
     try {
       const blob = await compressImage(f)
-      await db.photos.add({ date: todayStr(), blob })
+      assertActiveDatabase(source)
+      await source.photos.add({ date: todayStr(), blob })
+    } catch (error) {
+      setPhotoError(error instanceof Error ? error.message : 'Không thể lưu ảnh. Hãy thử lại.')
     } finally {
       setBusy(false)
     }
@@ -68,9 +74,10 @@ function PhotosCard() {
       </div>
       <label className="btn ghost" style={{ marginTop: 12, textAlign: 'center', cursor: 'pointer' }}>
         {busy ? 'Đang xử lý…' : (photos?.length ?? 0) > 0 ? '+ Thêm ảnh (chọn 2 để so sánh)' : '+ Chụp/Thêm ảnh đầu tiên'}
-        <input type="file" accept="image/*" style={{ display: 'none' }} onChange={add} />
+        <input type="file" accept="image/*" disabled={busy} style={{ display: 'none' }} onChange={add} />
       </label>
-      <p className="note">Ảnh nén và lưu ngay trên máy — không upload đi đâu. Chọn 2 ảnh để so sánh hai mốc cạnh nhau.</p>
+      {photoError && <p className="note" role="alert">{photoError}</p>}
+      <p className="note">Ảnh nén và lưu trên máy; chỉ gửi bản sao lên máy chủ nếu bạn chọn sao lưu. Chọn 2 ảnh để so sánh hai mốc cạnh nhau.</p>
     </div>
   )
 }
