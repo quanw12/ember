@@ -1,5 +1,5 @@
 import PocketBase from 'pocketbase'
-import { activateSlotDb, createSlot, getActiveSlot, listSlots, setActiveSlot } from '../db'
+import { activateSlotDb, createSlot, getActiveSlot, getDatabase, listSlots, setActiveSlot } from '../db'
 
 const SAVED_URL_KEY = 'ember-backend-url'
 
@@ -89,5 +89,6 @@ export function openAccountProfile() {
 
 export function isAccountProfile() {
   const user = accounts.authStore.record
-  return Boolean(user && localStorage.getItem(`ember-account-slot:${accounts.baseURL}:${user.id}`) === getActiveSlot()?.id)
+  const slot = user && localStorage.getItem(`ember-account-slot:${accounts.baseURL}:${user.id}`)
+  return Boolean(slot && slot === getActiveSlot()?.id && getDatabase().name === `ember-${slot}`)
 }

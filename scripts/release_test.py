@@ -25,8 +25,8 @@ MOCK_GPS = """() => {
   document.addEventListener('click', e => window.__clicks.push(e.target.closest('button')?.textContent || e.target.tagName), true);
   window.addEventListener('unhandledrejection', e => window.__rejections.push(String(e.reason)));
   Object.defineProperty(navigator, 'geolocation', { value: {
-    watchPosition: callback => { window.__gps = callback; return 1 },
-    clearWatch: () => { window.__gps = null }
+    watchPosition: callback => { window.__gps = callback; window.__gpsStarts = (window.__gpsStarts || 0) + 1; return window.__gpsStarts },
+    clearWatch: () => { window.__staleGps = window.__gps; window.__gps = null }
   }});
 }"""
 
@@ -55,7 +55,7 @@ def origin_offline(offline):
 
 
 def run(engine, name):
-    browser = engine.launch(headless=True)
+    browser = engine.launch(headless=True, executable_path=(os.environ.get('EMBER_CHROMIUM_EXECUTABLE') or None) if name == 'chromium' else None)
     context = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=1,
                                   reduced_motion='reduce', timezone_id='Asia/Ho_Chi_Minh')
     context.add_init_script('(' + MOCK_GPS + ')()')
@@ -99,7 +99,58 @@ def run(engine, name):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{name}: overflow at {width}px'
         if width in [390, 1440]:
             page.screenshot(path=str(OUT / f'{name}-today-{width}.png'), full_page=True)
+    # Main screens remain mounted when switching tabs; active indicator and
+    # finite animations respect reduced motion in both browser engines.
+    for width in [320, 390, 768, 1440]:
+        page.set_viewport_size({'width': width, 'height': 900})
+        for label, tab in [('Gym','gym'), ('Chạy','run'), ('Tiến trình','progress'), ('Hồ sơ','profile'), ('Hôm nay','today')]:
+            nav(page, label)
+            expect(page.locator(f'section.app-view[aria-label="{label}"]')).to_be_visible()
+            expect(page.locator('.tabbar')).to_have_attribute('data-active-tab', tab)
+            expect(page.get_by_role('button', name=label, exact=True).filter(has=page.locator('.tab-icon'))).to_have_attribute('aria-current', 'page')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{name}: {label} overflow at {width}px'
+        assert page.locator('.coach-trigger').bounding_box()['width'] >= 44
     page.set_viewport_size({'width': 390, 'height': 844})
+    assert page.locator('.tabbar .inner').evaluate("el => getComputedStyle(el,'::before').transitionDuration") == '0s'
+    assert page.locator('.app-view:not([hidden])').evaluate("el => getComputedStyle(el).animationName") == 'none'
+    page.emulate_media(reduced_motion='no-preference')
+    nav(page, 'Chạy')
+    assert page.locator('.tabbar .inner').evaluate("el => getComputedStyle(el,'::before').transitionDuration") != '0s'
+    assert page.locator('.app-view:not([hidden])').evaluate("el => getComputedStyle(el).animationName") == 'view-fade'
+    progress = page.get_by_role('progressbar', name='Tiến độ kế hoạch C25K')
+    expect(progress).to_have_attribute('aria-valuenow', '0')
+    page.get_by_role('button', name='HOÀN THÀNH NGÀY NÀY', exact=True).click()
+    expect(progress).to_have_attribute('aria-valuenow', '1')
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.get_by_role('button', name='Đặt lại kế hoạch', exact=True).click()
+    expect(progress).to_have_attribute('aria-valuenow', '0')
+    trigger = page.get_by_role('button', name='Mở Coach')
+    trigger.focus()
+    trigger.click()
+    dialog = page.get_by_role('dialog', name='Chat với Coach của bạn')
+    expect(dialog).to_be_visible()
+    close = dialog.get_by_role('button', name='Đóng')
+    expect(close).to_be_focused()
+    page.keyboard.press('Shift+Tab')
+    expect(dialog.get_by_role('textbox', name='Nhắn cho Coach')).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(close).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(dialog).to_have_count(0)
+    expect(trigger).to_be_focused()
+    page.emulate_media(reduced_motion='reduce')
+    nav(page, 'Hôm nay')
+    print(f'PASS {name}: all main screens at 320–1440, active nav, reduced motion, C25K feedback and Coach keyboard focus')
+    gym_action = page.get_by_role('button', name='BẮT ĐẦU TẬP', exact=True)
+    expect(gym_action).to_be_visible()
+    assert gym_action.bounding_box()['y'] < page.locator('.week-overview').bounding_box()['y']
+    for weight, progress in [('68', 0), ('73', 60), ('77', 100), ('70', 0)]:
+        nav(page, 'Tiến trình')
+        page.fill('#pw', weight)
+        page.get_by_role('button', name='Lưu', exact=True).click()
+        nav(page, 'Hôm nay')
+        expect(page.get_by_role('img', name=f'Tiến độ {progress}%', exact=True)).to_be_visible()
+    print(f'PASS {name}: gym action before weekly overview and directional weight progress')
     page.fill('#sleep', '-1')
     page.get_by_role('button', name='Lưu nhật ký hôm nay').click()
     expect(page.get_by_role('status').filter(has_text='Kiểm tra lại')).to_be_visible()
@@ -138,12 +189,20 @@ def run(engine, name):
     gps(page, 10.77, stamp)
     gps(page, 10.7703, stamp + 10000)
     page.get_by_role('button', name='TẠM DỪNG', exact=True).click()
-    gps(page, 10.79, stamp + 20000)
+    assert page.evaluate('window.__gps === null'), 'paused run kept high-accuracy GPS running'
+    page.evaluate("""stamp => window.__staleGps({ timestamp: stamp, coords: {
+      latitude: 10.79, longitude: 106.7, accuracy: 5
+    } })""", stamp + 20000)
     nav(page, 'Hôm nay')
     expect(page.locator('.tab').filter(has_text='Hồ sơ')).to_be_disabled()
     nav(page, 'Chạy')
     expect(page.get_by_role('button', name='TIẾP TỤC', exact=True)).to_be_visible()
+    started = page.evaluate('window.__gpsStarts')
     page.get_by_role('button', name='TIẾP TỤC', exact=True).click()
+    assert page.evaluate('window.__gpsStarts') == started + 1, 'GPS watch did not restart'
+    page.evaluate("""stamp => window.__staleGps({ timestamp: stamp, coords: {
+      latitude: 12.0, longitude: 106.7, accuracy: 5
+    } })""", stamp + 29000)
     gps(page, 10.79, stamp + 30000)
     gps(page, 10.7903, stamp + 40000)
     route = page.locator('[aria-label="Bản đồ lộ trình đang chạy"] .leaflet-overlay-pane path[fill="none"]')
@@ -166,6 +225,7 @@ def run(engine, name):
     nav(page, 'Chạy')
     page.get_by_role('button', name='Khôi phục buổi chạy', exact=True).click()
     expect(page.get_by_role('button', name='TIẾP TỤC', exact=True)).to_be_visible()
+    assert page.evaluate('window.__gpsStarts === undefined'), 'restored paused draft started GPS before resume'
     page.get_by_role('button', name='KẾT THÚC & LƯU', exact=True).click()
     expect(page.get_by_role('button', name='BẮT ĐẦU CHẠY', exact=True)).to_be_visible()
     saved = json.loads(export(page))['tables']

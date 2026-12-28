@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
-import { FlameIcon } from './icons'
+import { ChatIcon, FlameIcon } from './icons'
 import { Capacitor } from '@capacitor/core'
 
 interface InstallEvent extends Event {
@@ -8,7 +8,7 @@ interface InstallEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
 }
 
-export default function AppStatus({ busy = false }: { busy?: boolean }) {
+export default function AppStatus({ busy = false, onOpenCoach }: { busy?: boolean; onOpenCoach: () => void }) {
   const [online, setOnline] = useState(navigator.onLine)
   const [install, setInstall] = useState<InstallEvent | null>(null)
   const [help, setHelp] = useState(false)
@@ -42,6 +42,7 @@ export default function AppStatus({ busy = false }: { busy?: boolean }) {
       <div className="brand-actions">
         <span className={`connection ${online ? '' : 'offline'}`}><i />{!online ? 'Ngoại tuyến' : ready ? 'Sẵn sàng offline' : 'Trên thiết bị'}</span>
         {!standalone && <button className="install-button" onClick={() => setHelp(!help)} aria-expanded={help}>Cài app ↗</button>}
+        <button type="button" className="coach-trigger" onClick={onOpenCoach} aria-label="Mở Coach"><ChatIcon /><span>Coach</span></button>
       </div>
     </header>
     {help && <section className="card install-card" aria-label="Cài EMBER">

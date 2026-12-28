@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, movingAvg, getActiveSlot } from '../db'
-import { macroPlan, GOAL_OPTIONS, toDisplayW, cycleInfo, PHASE_LABEL, type Unit } from '../lib/calc'
+import { macroPlan, GOAL_OPTIONS, toDisplayW, cycleInfo, PHASE_LABEL, weightGoalProgress, type Unit } from '../lib/calc'
 import { streakOf, workoutDates, isWeekend, weekKey, plannedThisWeek, localIso, weekStart } from '../lib/gym'
 import { runDates, runWeek } from '../lib/runHistory'
 import { FlameIcon } from '../components/icons'
@@ -50,6 +50,13 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
   const [sleep, setSleep] = useState('')
   const [logMessage, setLogMessage] = useState('')
   const [saving, setSaving] = useState(false)
+  const [checkingIn, setCheckingIn] = useState(false)
+  const [litJustNow, setLitJustNow] = useState(false)
+  useEffect(() => {
+    if (!litJustNow) return
+    const timer = window.setTimeout(() => setLitJustNow(false), 550)
+    return () => window.clearTimeout(timer)
+  }, [litJustNow])
 
   useEffect(() => {
     setKcal(todayNutrition?.kcal != null ? String(todayNutrition.kcal) : '')
@@ -67,15 +74,7 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
   const start = profile.weightKg
   const target = profile.targetWeightKg
 
-  let pct: number | null = null
-  if (target && target !== start) {
-    if ((target < start && current > target) || (target > start && current < target)) {
-      pct = Math.round((Math.abs(current - start) / Math.abs(target - start)) * 100)
-      pct = Math.min(100, Math.max(0, pct))
-    } else {
-      pct = 100
-    }
-  }
+  const pct = weightGoalProgress(current, start, target)
 
   // Streak/lửa: ngày có buổi tập hoàn thành, buổi chạy, HOẶC check-in thắp lửa (không cần ảnh)
   const litDates = workoutDates(sessions, runDays, checkins)
@@ -126,10 +125,15 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
 
   /** Check-in: thắp lửa ngày hôm nay — không cần chụp ảnh. */
   const checkin = async () => {
-    await db.transaction('rw', db.checkins, async () => {
-      const existing = await db.checkins.where('date').equals(today).first()
-      if (!existing) await db.checkins.add({ date: today, ts: new Date() })
-    })
+    if (checkingIn) return
+    setCheckingIn(true)
+    try {
+      await db.transaction('rw', db.checkins, async () => {
+        const existing = await db.checkins.where('date').equals(today).first()
+        if (!existing) await db.checkins.add({ date: today, ts: new Date() })
+      })
+      setLitJustNow(true)
+    } finally { setCheckingIn(false) }
   }
 
   return (
@@ -143,7 +147,7 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
         </div>
       </div>
 
-      <div className={`card training-hero ${checkedInToday ? 'is-lit' : ''}`}>
+      <div className={`card training-hero ${checkedInToday ? 'is-lit' : ''} ${litJustNow && checkedInToday ? 'just-lit' : ''}`}>
         <FlameIcon className="hero-flame" />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="eyebrow">CHECK IN HẰNG NGÀY</div>
@@ -160,10 +164,10 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
           </div>
         </div>
         {checkedInToday ? (
-          <div className="hero-complete"><FlameIcon /> Đã check in <span>Hẹn bạn ngày mai ↗</span></div>
+          <div className="hero-complete" role="status"><FlameIcon /> Đã check in <span>Hẹn bạn ngày mai ↗</span></div>
         ) : (
           <button className="btn hero-cta"
-            onClick={checkin}>
+            onClick={checkin} disabled={checkingIn}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, justifyContent: 'center' }}>
               <FlameIcon /> THẮP LỬA
             </span>
@@ -171,18 +175,20 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
         )}
       </div>
 
+      <TodayPlanCard {...gymSessions} onGoPlans={onGoGym} />
+
       <div className="week-overview" aria-label="Tổng quan tuần này">
         <div><span className="metric-value">{weekSessions + (weekRuns?.count ?? 0)}<small> buổi</small></span><span>Tuần này</span></div>
         <div><span className="metric-value">{(weekRuns?.distanceKm ?? 0).toFixed(1)}<small> km</small></span><span>Đã chạy</span></div>
         <div><span className="metric-value">{streak}<small> ngày</small></span><span>Giữ lửa liên tiếp</span></div>
       </div>
 
-      <div className="card row">
+      <div className="card row goal-card">
         <svg width="72" height="72" viewBox="0 0 72 72" role="img" aria-label={pct != null ? `Tiến độ ${pct}%` : 'Chưa đặt mục tiêu cân nặng'}>
           <circle cx="36" cy="36" r={R} fill="none" stroke="var(--line-2)" strokeWidth="6" />
           {pct != null && (
             <circle cx="36" cy="36" r={R} fill="none" stroke="var(--red)" strokeWidth="6" strokeLinecap="round"
-              strokeDasharray={`${(C * pct) / 100} ${C}`} transform="rotate(-90 36 36)" />
+              className="goal-ring" strokeDasharray={C} strokeDashoffset={C * (1 - pct / 100)} transform="rotate(-90 36 36)" />
           )}
           <text x="36" y="41" textAnchor="middle" fill="var(--text-1)" fontSize="14" fontWeight="700">
             {pct != null ? `${pct}%` : '—'}
@@ -211,7 +217,6 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
         </div>
       )}
 
-      <TodayPlanCard {...gymSessions} onGoPlans={onGoGym} />
       <BodyStudio atlas={atlas} onOpenExercise={onOpenExercise} />
 
       {profile.sex === 'female' && cycleQ && (() => {
@@ -227,7 +232,7 @@ export default function Today({ onGoGym, gymSessions, onOpenPlanner, atlas, onOp
         )
       })()}
 
-      <div className="card">
+      <div className="card quick-log">
         <div className="eyebrow">NHẬT KÝ NHANH · 10 GIÂY</div>
         <div className="grid2" style={{ marginTop: 4 }}>
           <div>

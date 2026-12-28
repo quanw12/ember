@@ -1,5 +1,6 @@
 """Smoke test EMBER: onboarding → 2 hồ sơ → kiểm chứng cách ly dữ liệu."""
 import json
+import os
 import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -69,7 +70,7 @@ def drop_expected_backend_noise(page) -> None:
 
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True)
+    browser = p.chromium.launch(headless=True, executable_path=os.environ.get('EMBER_CHROMIUM_EXECUTABLE') or None)
     page = browser.new_page(viewport={'width': 390, 'height': 844})  # cỡ iPhone 12
     page.on('pageerror', lambda e: errors.append('PAGEERROR: ' + (getattr(e, 'stack', None) or str(e))[:500]))
     page.add_init_script("""window.__errs = []; window.addEventListener('unhandledrejection', e => { const r = e.reason; window.__errs.push('REJECTION: ' + (r && (r.stack || r.message) || String(r))); });""")
@@ -145,6 +146,65 @@ with sync_playwright() as p:
     except Exception:
         ok('CÁCH LY: không lộ 55 kg của Lan', True)
 
+    # A delayed file read must never overwrite the profile opened in the meantime.
+    page.locator('.tab').filter(has_text='Hồ sơ').click()
+    with page.expect_download() as download:
+        page.get_by_role('button', name='Xuất backup JSON', exact=True).click()
+    quan_backup = Path(download.value.path()).read_bytes()
+    page.evaluate("""() => {
+      const originalText = File.prototype.text;
+      File.prototype.text = function() {
+        if (this.name !== 'slow-restore.json') return originalText.call(this);
+        const file = this;
+        return new Promise(resolve => {
+          window.__finishBackupRead = () => originalText.call(file).then(resolve);
+        });
+      };
+      const originalConfirm = window.confirm;
+      window.__restorePrompts = 0;
+      window.confirm = message => {
+        if (message.includes('backup này')) { window.__restorePrompts++; return true; }
+        return originalConfirm(message);
+      };
+    }""")
+    page.locator('.backup-import input').set_input_files({'name':'slow-restore.json', 'mimeType':'application/json', 'buffer':quan_backup})
+    page.wait_for_function('typeof window.__finishBackupRead === "function"')
+    page.get_by_role('button', name='Chuyển', exact=True).click()
+    page.locator('.today-heading').filter(has_text='Lan').wait_for()
+    page.evaluate('window.__finishBackupRead()')
+    page.wait_for_timeout(250)
+    ok('Backup: không mở xác nhận sau khi hồ sơ đã đổi', page.evaluate('window.__restorePrompts') == 0)
+    page.locator('.tab').filter(has_text='Hồ sơ').click()
+    with page.expect_download() as download:
+        page.get_by_role('button', name='Xuất backup JSON', exact=True).click()
+    lan_tables = json.loads(Path(download.value.path()).read_bytes())['tables']
+    ok('Backup: Lan không bị ghi đè bằng dữ liệu Quân', lan_tables['profile'][0]['weightKg'] == 55)
+    page.get_by_role('button', name='Chuyển', exact=True).click()
+    page.locator('.today-heading').filter(has_text='Quân').wait_for()
+
+    # Compressing a photo is async; changing profile must not leak the photo.
+    page.locator('.tab').filter(has_text='Tiến trình').click()
+    page.evaluate("""() => {
+      const original = window.createImageBitmap;
+      window.createImageBitmap = (...args) => new Promise((resolve, reject) => {
+        window.__finishPhoto = () => original(...args).then(resolve, reject);
+      });
+    }""")
+    page.locator('section[aria-label="Tiến trình"] input[type=file]').set_input_files({'name':'progress.png','mimeType':'image/png','buffer':Path('public/icon-192.png').read_bytes()})
+    page.wait_for_function('typeof window.__finishPhoto === "function"')
+    page.locator('.tab').filter(has_text='Hồ sơ').click()
+    page.get_by_role('button', name='Chuyển', exact=True).click()
+    page.locator('.today-heading').filter(has_text='Lan').wait_for()
+    page.evaluate('window.__finishPhoto()')
+    page.wait_for_timeout(500)
+    page.locator('.tab').filter(has_text='Hồ sơ').click()
+    with page.expect_download() as download:
+        page.get_by_role('button', name='Xuất backup JSON', exact=True).click()
+    lan_tables = json.loads(Path(download.value.path()).read_bytes())['tables']
+    ok('Ảnh: không ghi ảnh của Quân sang Lan khi đổi hồ sơ', not lan_tables['photos'])
+    page.get_by_role('button', name='Chuyển', exact=True).click()
+    page.locator('.today-heading').filter(has_text='Quân').wait_for()
+
     # 7) Gym: template theo dụng cụ (Quân = full gym)
     page.locator('.tab').filter(has_text='Gym').click()
     page.wait_for_timeout(600)
@@ -162,7 +222,19 @@ with sync_playwright() as p:
 
     # 7c) Chi tiết bài tập: card nhóm cơ + mô hình người SVG
     page.click('button:has-text("Thư viện")')
-    page.wait_for_timeout(600)
+    library = page.locator('section[aria-label="Gym"]')
+    results = library.locator('button.kv')
+    next_page = library.get_by_role('button', name='Trang sau', exact=True)
+    next_page.wait_for()
+    ok('Thư viện: tối đa 40 dòng mỗi trang', results.count() == 40)
+    next_page.focus()
+    page.keyboard.press('Enter')
+    page.get_by_text('Bài 41–80 /', exact=False).wait_for()
+    ok('Thư viện: chuyển trang đưa focus về kết quả', library.locator('h2:focus').count() == 1)
+    exercise = results.first.locator('b').inner_text()
+    library.get_by_role('searchbox', name='Tìm bài tập').fill(exercise)
+    ok('Thư viện: tìm được bài ở trang sau', results.filter(has_text=exercise).first.is_visible())
+    library.get_by_role('searchbox', name='Tìm bài tập').fill('Bench Press')
     page.click('button:has-text("Bench Press")')
     page.wait_for_timeout(700)
     expect_text(page, 'NHÓM CƠ ĐÍCH', 'Chi tiết bài: card nhóm cơ với mô hình SVG')

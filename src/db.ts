@@ -261,6 +261,13 @@ export function activateSlotDb(id: string): void {
 /** Capture this instance before asynchronous work so a profile switch cannot redirect writes. */
 export function getDatabase(): EmberDB { return active }
 
+/** Reject delayed writes from another profile, including a slot changed in a second tab. */
+export function assertActiveDatabase(source: EmberDB): void {
+  if (source !== active || source.name !== `ember-${getActiveSlot()?.id}`) {
+    throw new Error('Hồ sơ đã thay đổi. Mở lại hồ sơ cần dùng rồi thử lại.')
+  }
+}
+
 export function createSlot(name: string): SlotMeta {
   const meta: SlotMeta = { id: 'p' + crypto.randomUUID(), name: name.trim(), createdAt: new Date().toISOString() }
   const slots = readSlots()
